@@ -22,6 +22,13 @@ struct YouTubeView: View {
         List {
             if termsAccepted {
                 if api.isConfigured {
+                    Section {
+                        NavigationLink {
+                            YouTubeDiscoverView(stopLocalPlayer: pauseLocalPlayer)
+                        } label: {
+                            Label("Discover music", systemImage: "sparkle.magnifyingglass")
+                        }
+                    }
                     Section("Search YouTube") {
                         TextField("Song, artist, or video", text: $query)
                             .submitLabel(.search)

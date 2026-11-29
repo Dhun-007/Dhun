@@ -26,6 +26,12 @@
             <key>CFBundleURLSchemes</key>
             <array><string>$(GOOGLE_OAUTH_CALLBACK_SCHEME)</string></array>
         </dict>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>bitchord-spotify</string></array>
+        </dict>
     </array>
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
@@ -61,5 +67,7 @@
     <string>$(GOOGLE_OAUTH_CLIENT_ID)</string>
     <key>GoogleOAuthCallbackScheme</key>
     <string>$(GOOGLE_OAUTH_CALLBACK_SCHEME)</string>
+    <key>SpotifyClientID</key>
+    <string>$(SPOTIFY_CLIENT_ID)</string>
 </dict>
 </plist>

@@ -7,11 +7,13 @@ final class MusicLibrary: ObservableObject {
     @Published private(set) var tracks: [Track] = []
     @Published private(set) var loadError: String?
     @Published private(set) var androidHistory: [AndroidBackup.Month] = []
+    @Published private(set) var androidPlaylists: [AndroidStoreImport.Playlist] = []
 
     private let files = FileManager.default
     private var directory: URL?
     private var indexURL: URL? { directory?.appendingPathComponent("library.json") }
     private var androidHistoryURL: URL? { directory?.appendingPathComponent("android-history.json") }
+    private var androidPlaylistsURL: URL? { directory?.appendingPathComponent("android-playlists.json") }
 
     init() {
         do {
@@ -27,6 +29,10 @@ final class MusicLibrary: ObservableObject {
                let history = try? JSONDecoder().decode([AndroidBackup.Month].self, from: data) {
                 androidHistory = history
             }
+            if let androidPlaylistsURL, let data = try? Data(contentsOf: androidPlaylistsURL),
+               let playlists = try? JSONDecoder().decode([AndroidStoreImport.Playlist].self, from: data) {
+                androidPlaylists = playlists
+            }
         } catch {
             loadError = "The music library could not be opened. " + error.localizedDescription
         }
@@ -41,6 +47,14 @@ final class MusicLibrary: ObservableObject {
         let ordered = history.sorted { $0.month > $1.month }
         try JSONEncoder().encode(ordered).write(to: androidHistoryURL, options: .atomic)
         androidHistory = ordered
+    }
+
+    func saveAndroidPlaylists(_ incoming: [AndroidStoreImport.Playlist]) throws {
+        guard let androidPlaylistsURL, loadError == nil else { throw LibraryError.unavailable }
+        let ids = Set(incoming.map(\.id))
+        let updated = incoming + androidPlaylists.filter { !ids.contains($0.id) }
+        try JSONEncoder().encode(updated).write(to: androidPlaylistsURL, options: .atomic)
+        androidPlaylists = updated
     }
 
     func importTrack(from source: URL, originalName: String? = nil) async throws {

@@ -45,8 +45,14 @@ struct ContentView: View {
                                     NavigationLink("Android backup") {
                                         AndroidBackupView(library: library, player: player)
                                     }
+                                    NavigationLink("Android store files") {
+                                        AndroidStoreView(library: library, player: player)
+                                    }
                                     NavigationLink("ListenBrainz") {
                                         ListenBrainzView(service: player.listenBrainz)
+                                    }
+                                    NavigationLink("Spotify") {
+                                        SpotifyView(stopLocalPlayer: player.stop)
                                     }
                                 }
                                 .navigationTitle("Library settings")

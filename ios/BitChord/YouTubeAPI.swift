@@ -47,19 +47,32 @@ struct YouTubeAPI {
     var isConfigured: Bool { !apiKey.isEmpty && !apiKey.hasPrefix("$(") }
 
     func search(_ query: String) async throws -> [YouTubeVideo] {
-        guard isConfigured else { throw SearchError.unconfigured }
-        var endpoint = URLComponents()
-        endpoint.scheme = "https"
-        endpoint.host = "www.googleapis.com"
-        endpoint.path = "/youtube/v3/search"
-        endpoint.queryItems = [
-            URLQueryItem(name: "part", value: "snippet"),
+        let response: VideoPage<SearchItem> = try await fetch("search", with: [
             URLQueryItem(name: "type", value: "video"),
             URLQueryItem(name: "videoCategoryId", value: "10"),
             URLQueryItem(name: "videoEmbeddable", value: "true"),
-            URLQueryItem(name: "maxResults", value: "20"),
             URLQueryItem(name: "q", value: query)
-        ]
+        ])
+        return videos(response.items.compactMap { item in
+            item.id.videoId.map { ($0, item.snippet) }
+        })
+    }
+
+    func trendingMusic(region: String = Locale.current.region?.identifier ?? "US") async throws -> [YouTubeVideo] {
+        let response: VideoPage<ChartItem> = try await fetch("videos", parts: "snippet,status", with: [
+            URLQueryItem(name: "chart", value: "mostPopular"),
+            URLQueryItem(name: "regionCode", value: region),
+            URLQueryItem(name: "videoCategoryId", value: "10")
+        ])
+        return videos(response.items.filter { $0.status.embeddable }.map { ($0.id, $0.snippet) })
+    }
+
+    private func fetch<T: Decodable>(_ resource: String, parts: String = "snippet",
+                                     with arguments: [URLQueryItem]) async throws -> T {
+        guard isConfigured else { throw SearchError.unconfigured }
+        var endpoint = URLComponents(string: "https://www.googleapis.com/youtube/v3/\(resource)")!
+        endpoint.queryItems = [URLQueryItem(name: "part", value: parts),
+                               URLQueryItem(name: "maxResults", value: "20")] + arguments
         guard let url = endpoint.url else { throw SearchError.unavailable }
         var request = URLRequest(url: url)
         request.setValue(apiKey, forHTTPHeaderField: "X-Goog-Api-Key")
@@ -77,16 +90,16 @@ struct YouTubeAPI {
         default: throw SearchError.unavailable
         }
 
-        let responseData = try JSONDecoder().decode(Response.self, from: data)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func videos(_ items: [(String, Snippet)]) -> [YouTubeVideo] {
         var seen: Set<String> = []
-        return responseData.items.compactMap { item in
-            guard let id = item.id.videoId, YouTubeVideo.isVideoID(id), seen.insert(id).inserted else {
-                return nil
-            }
-            return YouTubeVideo(id: id, title: decodeEntities(item.snippet.title),
-                                channel: decodeEntities(item.snippet.channelTitle),
-                                thumbnail: item.snippet.thumbnails?.medium?.url
-                                    ?? item.snippet.thumbnails?.default?.url)
+        return items.compactMap { id, snippet in
+            guard YouTubeVideo.isVideoID(id), seen.insert(id).inserted else { return nil }
+            return YouTubeVideo(id: id, title: decodeEntities(snippet.title),
+                                channel: decodeEntities(snippet.channelTitle),
+                                thumbnail: snippet.thumbnails?.medium?.url ?? snippet.thumbnails?.default?.url)
         }
     }
 
@@ -111,27 +124,31 @@ struct YouTubeAPI {
         return result
     }
 
-    private struct Response: Decodable {
-        struct Item: Decodable {
-            struct VideoID: Decodable { let videoId: String? }
+    private struct VideoPage<Item: Decodable>: Decodable { let items: [Item] }
 
-            struct Snippet: Decodable {
-                struct Thumbnails: Decodable {
-                    struct Image: Decodable { let url: URL }
-                    let medium: Image?
-                    let `default`: Image?
-                }
+    private struct SearchItem: Decodable {
+        struct VideoID: Decodable { let videoId: String? }
+        let id: VideoID
+        let snippet: Snippet
+    }
 
-                let title: String
-                let channelTitle: String
-                let thumbnails: Thumbnails?
-            }
+    private struct ChartItem: Decodable {
+        struct Status: Decodable { let embeddable: Bool }
+        let id: String
+        let snippet: Snippet
+        let status: Status
+    }
 
-            let id: VideoID
-            let snippet: Snippet
+    private struct Snippet: Decodable {
+        struct Thumbnails: Decodable {
+            struct Image: Decodable { let url: URL }
+            let medium: Image?
+            let `default`: Image?
         }
 
-        let items: [Item]
+        let title: String
+        let channelTitle: String
+        let thumbnails: Thumbnails?
     }
 
     private enum SearchError: LocalizedError {

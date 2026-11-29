@@ -1,0 +1,60 @@
+import SwiftUI
+
+struct YouTubeDiscoverView: View {
+    let stopLocalPlayer: () -> Void
+    @State private var selection = "Trending"
+    @State private var videos: [YouTubeVideo] = []
+    @State private var selected: YouTubeVideo?
+    @State private var status: String?
+    @State private var isLoading = false
+    @State private var reload = 0
+
+    private let categories = ["Trending", "Pop", "Hip-hop", "Indie", "Electronic", "Jazz", "Classical"]
+    private let api = YouTubeAPI()
+
+    var body: some View {
+        List {
+            Picker("Music", selection: $selection) {
+                ForEach(categories, id: \.self) { category in Text(category) }
+            }
+            if isLoading { ProgressView("Loading music…") }
+            if let status {
+                Text(status).foregroundStyle(.secondary)
+                Button("Retry") { reload += 1 }
+            }
+            Section(selection == "Trending" ? "Trending music in your region" : "\(selection) on YouTube") {
+                ForEach(videos) { video in
+                    Button { selected = video } label: {
+                        VStack(alignment: .leading) {
+                            Text(video.title)
+                            if let channel = video.channel { Text(channel).font(.caption).foregroundStyle(.secondary) }
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Discover music")
+        .task(id: "\(selection):\(reload)") {
+            isLoading = true
+            status = nil
+            videos = []
+            do {
+                let results = selection == "Trending" ? try await api.trendingMusic()
+                    : try await api.search("\(selection) music")
+                try Task.checkCancellation()
+                videos = results
+                if results.isEmpty { status = "No playable videos found." }
+                isLoading = false
+            } catch {
+                if !Task.isCancelled {
+                    status = error.localizedDescription
+                    isLoading = false
+                }
+            }
+        }
+        .sheet(item: $selected) { video in
+            YouTubePlayerView(video: video).onAppear(perform: stopLocalPlayer)
+        }
+    }
+}
