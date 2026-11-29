@@ -5,6 +5,7 @@ struct BitChordSourceView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("bitChordAddOnAddress") private var savedAddress = ""
     @AppStorage("bitChordAddOnQuality") private var quality = ""
+    @AppStorage("downloadsWiFiOnly") private var wifiOnly = false
     @State private var address = ""
     @State private var query = ""
     @State private var source: BitChordSource?
@@ -79,6 +80,12 @@ struct BitChordSourceView: View {
                     }
                     .foregroundStyle(.primary)
                     .disabled(isBusy)
+                    .contextMenu {
+                        if manifest?.downloadsAllowed == true {
+                            Button("Save offline", systemImage: "arrow.down.circle") { download(song) }
+                                .disabled(isBusy)
+                        }
+                    }
                 }
             }
             .navigationTitle("BitChord Source")
@@ -150,6 +157,17 @@ struct BitChordSourceView: View {
             try Task.checkCancellation()
             player.startSource(source, manifest: manifest, quality: quality, songs: songs, startingAt: song, url: url)
             dismiss()
+        }
+    }
+
+    private func download(_ song: BitChordSource.Song) {
+        guard let source, let manifest else { return }
+        run {
+            let url = try await source.stream(song, manifest: manifest, quality: quality, forDownload: true)
+            try Task.checkCancellation()
+            let metadata = CatalogTrackMetadata(title: song.title, artist: song.artist, album: song.album)
+            try AudioDownload.shared.enqueue(url.absoluteString, wifiOnly: wifiOnly, metadata: metadata)
+            message = "Added to downloads. Check the Library for progress."
         }
     }
 

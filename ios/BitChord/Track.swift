@@ -1,5 +1,11 @@
 import Foundation
 
+struct CatalogTrackMetadata: Codable, Sendable {
+    let title: String
+    let artist: String?
+    let album: String?
+}
+
 struct Track: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let fileName: String

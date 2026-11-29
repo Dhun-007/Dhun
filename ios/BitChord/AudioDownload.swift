@@ -10,6 +10,7 @@ struct QueuedDownload: Codable, Identifiable {
     let wifiOnly: Bool
     var state: State
     var message: String?
+    var catalogMetadata: CatalogTrackMetadata?
 }
 
 @MainActor
@@ -84,7 +85,7 @@ final class AudioDownload: NSObject, ObservableObject, URLSessionDownloadDelegat
         }
     }
 
-    func enqueue(_ raw: String, wifiOnly: Bool) throws {
+    func enqueue(_ raw: String, wifiOnly: Bool, metadata: CatalogTrackMetadata? = nil) throws {
         guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil else { throw DownloadError.invalidLink }
@@ -95,7 +96,8 @@ final class AudioDownload: NSObject, ObservableObject, URLSessionDownloadDelegat
             throw DownloadError.storage
         }
         let name = url.lastPathComponent.isEmpty ? "Audio file" : url.lastPathComponent
-        let job = QueuedDownload(id: UUID(), source: url, name: name, wifiOnly: wifiOnly, state: .queued)
+        let job = QueuedDownload(id: UUID(), source: url, name: name, wifiOnly: wifiOnly, state: .queued,
+                                 catalogMetadata: metadata)
         jobs.append(job)
         do { try save() }
         catch { jobs.removeLast(); throw error }
@@ -150,12 +152,13 @@ final class AudioDownload: NSObject, ObservableObject, URLSessionDownloadDelegat
         jobs[index].message = nil
         saveChanges()
         guard let library else { return }
-        let name = jobs[index].name
+        let job = jobs[index]
         imports.insert(id)
         Task {
             defer { imports.remove(id) }
             do {
-                try await library.importTrack(from: file, originalName: name, existingID: id)
+                try await library.importTrack(from: file, originalName: job.name, existingID: id,
+                                              catalogMetadata: job.catalogMetadata)
                 if let index = jobs.firstIndex(where: { $0.id == id }) {
                     jobs[index].state = .completed
                     jobs[index].source = nil

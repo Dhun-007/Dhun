@@ -168,7 +168,8 @@ final class MusicLibrary: ObservableObject {
         androidMedia = entries
     }
 
-    func importTrack(from source: URL, originalName: String? = nil, existingID: UUID? = nil) async throws {
+    func importTrack(from source: URL, originalName: String? = nil, existingID: UUID? = nil,
+                     catalogMetadata: CatalogTrackMetadata? = nil) async throws {
         guard let directory, loadError == nil else { throw LibraryError.unavailable }
         let id = existingID ?? UUID()
         if existingID != nil, let existing = tracks.first(where: { $0.id == id }),
@@ -188,9 +189,9 @@ final class MusicLibrary: ObservableObject {
             let playable = try await asset.load(.isPlayable)
             guard playable, !audio.isEmpty, video.isEmpty else { throw LibraryError.unsupported }
             let metadata = (try? await asset.load(.commonMetadata)) ?? []
-            let title = await Self.text(.commonIdentifierTitle, from: metadata)
-            let artist = await Self.text(.commonIdentifierArtist, from: metadata)
-            let album = await Self.text(.commonIdentifierAlbumName, from: metadata)
+            let title = await Self.text(.commonIdentifierTitle, from: metadata) ?? catalogMetadata?.title
+            let artist = await Self.text(.commonIdentifierArtist, from: metadata) ?? catalogMetadata?.artist
+            let album = await Self.text(.commonIdentifierAlbumName, from: metadata) ?? catalogMetadata?.album
             let fallback = displayURL.deletingPathExtension().lastPathComponent
             let rawMetadata = (try? await asset.load(.metadata)) ?? []
             let albumArtist = await Self.metadataText(rawMetadata, suffixes: ["/TPE2", "/aART"])

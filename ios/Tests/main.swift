@@ -205,6 +205,16 @@ require(sourceSongs.count == 1 && sourceSongs.first?.artwork?.host == "covers.ex
 let sourceStream = try await source.stream(sourceSongs[0], manifest: sourceManifest, quality: "lossless")
 require(sourceStream.absoluteString == "https://media.example/track.m3u8",
         "BitChord add-on failed to resolve the requested stream")
+do {
+    _ = try await source.stream(sourceSongs[0], manifest: sourceManifest, quality: "lossless", forDownload: true)
+    require(false, "The file download queue accepted an HLS manifest")
+} catch BitChordSource.SourceError.downloadUnsupported {}
+let playbackOnly = try JSONDecoder().decode(BitChordSource.Manifest.self,
+                                            from: Data(#"{"allowDownloads":false}"#.utf8))
+do {
+    _ = try await source.stream(sourceSongs[0], manifest: playbackOnly, forDownload: true)
+    require(false, "The add-on download opt-out was ignored")
+} catch BitChordSource.SourceError.downloadDenied {}
 print("BitChord add-on manifest, search, artwork and stream protocol tests passed.")
 
 let bassBand = EqualizerBand(hertz: 120, sampleRate: 48_000, gain: 6)

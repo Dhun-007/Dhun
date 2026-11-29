@@ -6,7 +6,9 @@ struct BitChordSource: Sendable {
         let resources: [String]?
         let bitchordAuth: Flag?
         let checkValidLossless: Flag?
+        let allowDownloads: Flag?
         let settings: [Setting]?
+        var downloadsAllowed: Bool { allowDownloads?.enabled ?? true }
 
         struct Setting: Decodable {
             let key: String
@@ -123,9 +125,10 @@ struct BitChordSource: Sendable {
         }
     }
 
-    func stream(_ song: Song, manifest: Manifest, quality: String? = nil) async throws -> URL {
+    func stream(_ song: Song, manifest: Manifest, quality: String? = nil, forDownload: Bool = false) async throws -> URL {
+        guard !forDownload || manifest.downloadsAllowed else { throw SourceError.downloadDenied }
         if let value = song.streamURL, let direct = StreamQuality.audioURL(value) {
-            guard direct.pathExtension.lowercased() != "mpd" else { throw SourceError.unsupported }
+            try validateMedia(direct, manifestFormats: [], forDownload: forDownload)
             return direct
         }
         guard song.id != ".", song.id != "..",
@@ -139,10 +142,18 @@ struct BitChordSource: Sendable {
         let formats = [stream.manifest, stream.mediaType, stream.format, stream.container, stream.mimeType]
             .compactMap { $0?.lowercased() }
         guard stream.encrypted?.enabled != true,
-              !formats.contains(where: { $0 == "dash" || $0.contains("dash+xml") }),
-              let raw = stream.url, let playable = StreamQuality.audioURL(raw),
-              playable.pathExtension.lowercased() != "mpd" else { throw SourceError.unsupported }
+              let raw = stream.url, let playable = StreamQuality.audioURL(raw) else { throw SourceError.unsupported }
+        try validateMedia(playable, manifestFormats: formats, forDownload: forDownload)
         return playable
+    }
+
+    private func validateMedia(_ url: URL, manifestFormats: [String], forDownload: Bool) throws {
+        let ext = url.pathExtension.lowercased()
+        guard ext != "mpd", !manifestFormats.contains(where: { $0 == "dash" || $0.contains("dash+xml") })
+        else { throw SourceError.unsupported }
+        if forDownload && (ext == "m3u8" || manifestFormats.contains(where: { $0 == "hls" || $0.contains("mpegurl") })) {
+            throw SourceError.downloadUnsupported
+        }
     }
 
     private func endpoint(_ path: String, query: String? = nil, manifest: Manifest? = nil, quality: String? = nil) -> URL {
@@ -185,7 +196,7 @@ struct BitChordSource: Sendable {
     }
 
     enum SourceError: LocalizedError {
-        case unavailable, authentication, outputRequired, searchUnavailable, unsupported
+        case unavailable, authentication, outputRequired, searchUnavailable, unsupported, downloadDenied, downloadUnsupported
 
         var errorDescription: String? {
             switch self {
@@ -194,6 +205,8 @@ struct BitChordSource: Sendable {
             case .outputRequired: "This add-on requires a verified lossless output route."
             case .searchUnavailable: "This add-on doesn’t offer catalog search."
             case .unsupported: "This track has no compatible HTTPS audio or HLS stream."
+            case .downloadDenied: "This add-on disables downloads."
+            case .downloadUnsupported: "This track is available as an HLS stream. Saving requires a direct audio file."
             }
         }
     }
