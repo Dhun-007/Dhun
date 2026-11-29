@@ -125,7 +125,7 @@ struct BitChordSourceView: View {
         run {
             let url = try await source.stream(song, manifest: manifest)
             try Task.checkCancellation()
-            player.startStream(url, title: song.title, artist: song.artist, album: song.album, artwork: song.artwork)
+            player.startSource(source, manifest: manifest, songs: songs, startingAt: song, url: url)
             dismiss()
         }
     }

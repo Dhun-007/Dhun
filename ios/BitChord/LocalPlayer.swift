@@ -57,7 +57,13 @@ final class LocalPlayer: ObservableObject {
     private var mixPlan: (next: UUID, pair: BeatAnalysis.Pair)?
     private var rateRecovery: (initial: Float, start: Double)?
     private var urls: [UUID: URL] = [:]
-    private var streamArtwork: URL?
+    private struct SourceQueue {
+        let source: BitChordSource
+        let manifest: BitChordSource.Manifest
+        let songs: [UUID: BitChordSource.Song]
+    }
+    private var sourceQueue: SourceQueue?
+    private var streamResolution: Task<Void, Never>?
     private var timer: Any?
     private var playbackObserver: NSKeyValueObservation?
     private var currentItemObserver: NSKeyValueObservation?
@@ -120,13 +126,14 @@ final class LocalPlayer: ObservableObject {
         beatTask?.cancel()
         sleepTask?.cancel()
         silenceTask?.cancel()
+        streamResolution?.cancel()
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         if let stallObserver { NotificationCenter.default.removeObserver(stallObserver) }
         for (command, target) in remoteTargets { command.removeTarget(target) }
     }
 
     func start(_ track: Track, in library: MusicLibrary, context: [Track]? = nil) {
-        streamArtwork = nil
+        sourceQueue = nil
         let source = context ?? library.tracks
         sourceOrder = source.map(\.id)
         queue = shuffleEnabled ? [track] + source.filter { $0.id != track.id }.shuffled() : source
@@ -136,13 +143,28 @@ final class LocalPlayer: ObservableObject {
         load(track)
     }
 
-    func startStream(_ url: URL, title: String, artist: String? = nil, album: String? = nil, artwork: URL? = nil) {
-        let track = Track(id: UUID(), fileName: "", title: title, artist: artist, album: album)
-        streamArtwork = artwork
+    func startStream(_ url: URL, title: String) {
+        let track = Track(id: UUID(), fileName: "", title: title, artist: nil, album: nil)
+        sourceQueue = nil
         sourceOrder = [track.id]
         queue = [track]
         urls = [track.id: url]
         load(track)
+    }
+
+    func startSource(_ source: BitChordSource, manifest: BitChordSource.Manifest, songs: [BitChordSource.Song],
+                     startingAt selected: BitChordSource.Song, url: URL) {
+        let entries = songs.map { song in
+            (Track(id: UUID(), fileName: "", title: song.title, artist: song.artist, album: song.album), song)
+        }
+        guard let first = entries.first(where: { $0.1.id == selected.id })?.0 else { return }
+        sourceQueue = SourceQueue(source: source, manifest: manifest,
+                                  songs: Dictionary(uniqueKeysWithValues: entries.map { ($0.0.id, $0.1) }))
+        let tracks = entries.map(\.0)
+        sourceOrder = tracks.map(\.id)
+        queue = shuffleEnabled ? [first] + tracks.filter { $0.id != first.id }.shuffled() : tracks
+        urls = [first.id: url]
+        load(first)
     }
 
     var isStreaming: Bool {
@@ -182,6 +204,8 @@ final class LocalPlayer: ObservableObject {
     }
 
     func pause() {
+        streamResolution?.cancel()
+        streamResolution = nil
         engine.pause()
         crossfade?.player.pause()
         readPlaybackState()
@@ -189,8 +213,10 @@ final class LocalPlayer: ObservableObject {
     }
 
     func stop() {
+        streamResolution?.cancel()
+        streamResolution = nil
         guard current != nil else { return }
-        let wasStreaming = isStreaming
+        let wasStreaming = isStreaming || sourceQueue != nil
         replay.flush()
         cancelSleepTimer()
         cancelCrossfade()
@@ -206,7 +232,7 @@ final class LocalPlayer: ObservableObject {
             queue = []
             urls = [:]
             sourceOrder = []
-            streamArtwork = nil
+            sourceQueue = nil
         }
         current = nil
         artwork = nil
@@ -289,7 +315,9 @@ final class LocalPlayer: ObservableObject {
         guard let index = currentQueueIndex else { return }
         let played = Array(queue.prefix(index + 1))
         var seen = Set(played.map(\.id))
-        queue = played + tracks.filter { urls[$0.id] != nil && seen.insert($0.id).inserted }
+        queue = played + tracks.filter {
+            (urls[$0.id] != nil || sourceQueue?.songs[$0.id] != nil) && seen.insert($0.id).inserted
+        }
         refreshQueue()
     }
 
@@ -453,10 +481,29 @@ final class LocalPlayer: ObservableObject {
 
     private func load(_ track: Track, promotedPlayer: AVQueuePlayer? = nil, promotionRate: Float? = nil,
                       adoptedItem: (url: URL, item: AVPlayerItem)? = nil) {
+        streamResolution?.cancel()
+        streamResolution = nil
+        if adoptedItem == nil, urls[track.id] == nil, let sourceQueue, let song = sourceQueue.songs[track.id] {
+            streamResolution = Task { [weak self] in
+                do {
+                    let url = try await sourceQueue.source.stream(song, manifest: sourceQueue.manifest)
+                    guard !Task.isCancelled, let self, self.queue.contains(track) else { return }
+                    self.streamResolution = nil
+                    self.urls[track.id] = url
+                    self.load(track)
+                } catch {
+                    if !Task.isCancelled { self?.errorMessage = error.localizedDescription }
+                }
+            }
+            return
+        }
         guard let url = adoptedItem?.url ?? urls[track.id],
               adoptedItem != nil || (url.isFileURL ? FileManager.default.fileExists(atPath: url.path) : url.scheme == "https") else {
             errorMessage = "The file for \(track.title) is missing. Import it again from Files."
             return
+        }
+        if let oldID = current?.id, oldID != track.id, sourceQueue?.songs[oldID] != nil {
+            urls.removeValue(forKey: oldID)
         }
 
         replay.flush()
@@ -552,7 +599,7 @@ final class LocalPlayer: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.audioDetails = details
         }
-        let suppliedArtwork = url.isFileURL ? nil : streamArtwork
+        let suppliedArtwork = sourceQueue?.songs[track.id]?.artwork
         artworkTask = Task { [weak self] in
             let cover = if let suppliedArtwork { await Self.loadRemoteArtwork(suppliedArtwork) } else { nil as UIImage? }
             var image = cover
@@ -581,7 +628,7 @@ final class LocalPlayer: ObservableObject {
     private func updatePreload() {
         if !automixEnabled, crossfadeSeconds == 0, !sleepAfterTrack, repeatMode != .one,
            let next = adjacent(offset: 1), let currentItem = engine.currentItem,
-           let url = urls[next.id], FileManager.default.fileExists(atPath: url.path) {
+           let url = urls[next.id], url.isFileURL, FileManager.default.fileExists(atPath: url.path) {
             if preloaded?.track.id == next.id { return }
             clearPreload()
             let item = AVPlayerItem(url: url)
@@ -651,10 +698,10 @@ final class LocalPlayer: ObservableObject {
         let seconds = smart != nil ? max(6, Double(crossfadeSeconds)) : Double(crossfadeSeconds)
         let window = min(seconds * Double(playbackSpeed), duration / 2)
         let remaining = duration - elapsed
-        guard repeatMode != .one, !sleepAfterTrack, !attemptedCrossfade, engine.timeControlStatus == .playing,
+        guard repeatMode != .one, !sleepAfterTrack, !attemptedCrossfade, !isStreaming, engine.timeControlStatus == .playing,
               window > 0, remaining > 0.25, remaining <= window,
               let track = adjacent(offset: 1), let url = urls[track.id],
-              FileManager.default.fileExists(atPath: url.path) else { return }
+              url.isFileURL, FileManager.default.fileExists(atPath: url.path) else { return }
         attemptedCrossfade = true
         // Keep the overlap below half the length of either song.
         crossfadePreparation = Task { [weak self, weak item = engine.currentItem] in

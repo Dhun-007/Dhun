@@ -44,6 +44,13 @@ struct CatalogView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 16) {
+                    Button("BitChord Source", systemImage: "music.note.list") { showBitChordSource = true }
+                        .buttonStyle(.borderedProminent)
+                    Button("Play an audio link", systemImage: "link") { showDirectStream = true }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
                 if authorization != .authorized {
                     VStack(alignment: .leading, spacing: 12) {
                         Image(systemName: "music.note.house.fill").font(.largeTitle).foregroundStyle(.tint)
@@ -103,13 +110,6 @@ struct CatalogView: View {
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: 18) {
-                    Text("Music services").font(.title3.bold())
-                    Button("BitChord Source", systemImage: "music.note.list") { showBitChordSource = true }
-                    Button("Play an audio link", systemImage: "link") { showDirectStream = true }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal)
             }
             .padding(.vertical, 16)
         }
