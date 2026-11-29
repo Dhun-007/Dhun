@@ -991,6 +991,8 @@ private final class MacWindowToolbarView: NSView {
 struct PlaybackPillMount: ViewModifier {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(PlaybackController.self) private var controller
+    @AppStorage("phone_playback_card_at_top") private var playbackCardAtTop = true
     /// The keyboard covers the tab bar, and the accessory with it, so while it
     /// is up the iPhone's pill rides on top of it instead (the iPad's per-tab
     /// inset does that on its own).
@@ -1008,6 +1010,16 @@ struct PlaybackPillMount: ViewModifier {
             // per-tab inset sits in the content column, so it reflows with
             // the sidebar and keeps Music's 620 pt width.
             content
+        } else if playbackCardAtTop {
+            content.safeAreaInset(edge: .top, spacing: 0) {
+                if controller.current != nil {
+                    PlaybackPill()
+                        .frame(maxWidth: 540)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity)
+                }
+            }
         } else if #available(iOS 26.0, *) {
             // iPhone from 26: Music's own bottom accessory, full width. A scroll
             // down minimizes the tab bar and the pill drops into it, between

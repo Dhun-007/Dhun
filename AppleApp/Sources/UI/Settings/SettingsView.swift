@@ -18,6 +18,9 @@ struct SettingsView: View {
 
     @State var crossfade = Int(PlatformSettings.shared.getInt(key: "crossfade_seconds", default: 0))
     @AppStorage("dolby_atmos") var dolbyAtmos = true
+    #if os(iOS)
+    @AppStorage("phone_playback_card_at_top") var playbackCardAtTop = true
+    #endif
     #if os(macOS)
     @AppStorage("menu_bar_player") var menuBarPlayer = true
     @AppStorage("mac_single_click_play") var singleClickToPlay = true

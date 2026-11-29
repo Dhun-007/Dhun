@@ -95,7 +95,7 @@ targets:
     info:
       path: BitChord-Info.plist
       properties:
-        CFBundleDisplayName: BitChord
+        CFBundleDisplayName: Dhun
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         BitChordRevision: "$(BITCHORD_BUILD_REVISION)"
@@ -157,7 +157,7 @@ targets:
     info:
       path: BitChordWidget-Info.plist
       properties:
-        CFBundleDisplayName: BitChord Widget
+        CFBundleDisplayName: Dhun Widget
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         BitChordRevision: "$(BITCHORD_BUILD_REVISION)"

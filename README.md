@@ -2,7 +2,9 @@
 
 <img src="artwork/readme/icon.png" alt="BitChord app icon" width="112" height="112">
 
-# BitChord for Apple
+# Dhun
+
+Dhun imports the Apple app from [bagumamartin/BitChord](https://github.com/bagumamartin/BitChord). The Xcode scheme is still **BitChord**. On iPhone the playback card appears at the top once a track is selected. Switch its placement in **Settings → Appearance → Playback Card at Top**. The Lock Screen and Control Center use Apple’s system Now Playing controls.
 
 **An open-source, native music client for Mac, iPhone and iPad.**<br>
 YouTube Music, your own library, DJ-style Automix and Hi-Res playback.

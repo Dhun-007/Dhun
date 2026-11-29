@@ -110,33 +110,34 @@ final class NowPlayingController {
 
     /// Called only for an explicit play intent, after activation and a paused
     /// engine load have succeeded, before engine.play().
-    func prepareForPlayback(id: String, title: String, artist: String, duration: Double,
+    func prepareForPlayback(id: String, title: String, artist: String, album: String? = nil, duration: Double,
                             artworkData: Data?, thumbnailUrl: String?, position: Double,
                             canNext: Bool, canPrevious: Bool, canSeek: Bool) {
 #if os(iOS)
         if #available(iOS 27, *), let model = modern as? ModernNowPlaying {
-            model.prepare(id: id, title: title, artist: artist, duration: duration,
+            model.prepare(id: id, title: title, artist: artist, album: album, duration: duration,
                           artworkData: artworkData, thumbnailUrl: thumbnailUrl, position: position,
                           canNext: canNext, canPrevious: canPrevious, canSeek: canSeek)
         }
 #endif
     }
 
-    func update(id: String, title: String, artist: String, duration: Double,
+    func update(id: String, title: String, artist: String, album: String? = nil, duration: Double,
                 artworkData: Data?, thumbnailUrl: String?, isPlaying: Bool,
                 position: Double? = nil) {
         // iOS 27 publishes exclusively through the MediaSession (see init:
         // mixing in MPNowPlayingInfoCenter yields undefined behavior).
 #if os(iOS)
         if #available(iOS 27, *), let model = modern as? ModernNowPlaying {
-            model.update(id: id, title: title, artist: artist, duration: duration,
+            model.update(id: id, title: title, artist: artist, album: album, duration: duration,
                          artworkData: artworkData, thumbnailUrl: thumbnailUrl,
                          isPlaying: isPlaying, position: position)
             return
         }
 #endif
         let key = id
-        if metadataKey != key {
+        let changedTrack = metadataKey != key
+        if changedTrack {
             metadataKey = key
             artwork = nil
             artworkURL = nil
@@ -149,8 +150,13 @@ final class NowPlayingController {
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(PlatformSettings.shared.getFloat(key: "playback_speed", default: 1)) : 0.0,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
+        if let album, !album.isEmpty {
+            info[MPMediaItemPropertyAlbumTitle] = album
+        }
         if let position {
-            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position.isFinite ? max(0, position) : 0
+        } else if changedTrack {
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = 0.0
         } else if let old = MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] {
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = old
         }
@@ -259,6 +265,9 @@ final class NowPlayingController {
         }
 #endif
         lastRequestedURL = nil
+        metadataKey = nil
+        artwork = nil
+        artworkURL = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
 #if os(macOS)
         MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -324,6 +333,7 @@ private final class ModernNowPlaying: MediaSessionRepresentable {
     weak var delegate: NowPlayingController?
     var title = ""
     var artist = ""
+    var album = ""
     var duration: Double = 0
     @ObservationIgnored private var playback = NowPlayingPlaybackState()
     // Observe the actual framework value. Getters must not mutate diagnostic
@@ -372,7 +382,7 @@ private final class ModernNowPlaying: MediaSessionRepresentable {
             : nil
         return MusicContent(
             id: contentID, songTitle: title, artistName: artist,
-            albumName: "", type: .audio,
+            albumName: album, type: .audio,
             duration: duration > 0 ? .finite(duration) : nil,
             artwork: artwork
         )
@@ -445,10 +455,10 @@ private final class ModernNowPlaying: MediaSessionRepresentable {
         NSLog("[BitChord] %@", message)
     }
 
-    func prepare(id: String, title: String, artist: String, duration: Double,
+    func prepare(id: String, title: String, artist: String, album: String?, duration: Double,
                  artworkData: Data?, thumbnailUrl: String?, position: Double,
                  canNext: Bool, canPrevious: Bool, canSeek: Bool) {
-        update(id: id, title: title, artist: artist, duration: duration,
+        update(id: id, title: title, artist: artist, album: album, duration: duration,
                artworkData: artworkData, thumbnailUrl: thumbnailUrl,
                isPlaying: false, position: position)
         self.canNext = canNext
@@ -466,13 +476,14 @@ private final class ModernNowPlaying: MediaSessionRepresentable {
         record("audio playback started")
     }
 
-    func update(id: String, title: String, artist: String, duration: Double,
+    func update(id: String, title: String, artist: String, album: String? = nil, duration: Double,
                 artworkData: Data?, thumbnailUrl: String?, isPlaying: Bool,
                 position: Double?) {
         let elapsed = position ?? (contentID == id ? nil : 0)
         contentID = id
         self.title = title
         self.artist = artist
+        self.album = album ?? ""
         self.duration = duration
         self.artworkData = artworkData
         self.artworkURL = thumbnailUrl

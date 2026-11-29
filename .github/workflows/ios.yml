@@ -1,0 +1,42 @@
+name: Dhun iOS build
+
+on:
+  push:
+    branches: [main, dhun-apple-replacement]
+    paths: ['AppleApp/**', 'native-core/**', 'shared/**', 'scripts/**', 'gradle/**', '*.gradle.kts', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Now Playing lifecycle
+        run: |
+          xcodebuild -version
+          scripts/check-now-playing.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Set up native build tools
+        run: |
+          rustup target add aarch64-apple-darwin aarch64-apple-ios
+          brew install xcodegen
+      - name: Build Dhun for iPhone and iPad
+        run: |
+          CONFIG=release scripts/build-shared-framework.sh
+          NATIVE_TARGETS="aarch64-apple-darwin aarch64-apple-ios" scripts/build-native-core.sh
+          xcodegen generate --spec AppleApp/project.yml
+          version="$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"$/\1/p' AppleApp/project.yml | head -1)"
+          scripts/package-ios-ipa.sh "$version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dhun-ios-unsigned
+          path: build/release/*-ios-unsigned.ipa
+          if-no-files-found: error

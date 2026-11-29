@@ -32,6 +32,16 @@ extension SettingsView {
                 isOn: $reduceAnimation
             )
         }
+        #if os(iOS)
+        rows.row("Playback Card at Top", "mini player", "top bar", "now playing") {
+            SettingsToggleLine(
+                glyph: .theme,
+                title: "Playback Card at Top",
+                subtitle: "Shows the playback card above the content on iPhone",
+                isOn: $playbackCardAtTop
+            )
+        }
+        #endif
         rows.row("Reduce Dynamic Blur", "reduce transparency", "dynamic blur", "blur", "glass", "frosted",
                  "transparency", "contrast") {
             SettingsToggleLine(
