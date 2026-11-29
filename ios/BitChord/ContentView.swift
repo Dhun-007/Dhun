@@ -41,9 +41,17 @@ struct ContentView: View {
                         }
                         ToolbarItem(placement: .topBarLeading) {
                             NavigationLink {
-                                AndroidBackupView(library: library, player: player)
+                                Form {
+                                    NavigationLink("Android backup") {
+                                        AndroidBackupView(library: library, player: player)
+                                    }
+                                    NavigationLink("ListenBrainz") {
+                                        ListenBrainzView(service: player.listenBrainz)
+                                    }
+                                }
+                                .navigationTitle("Library settings")
                             } label: {
-                                Label("Android backup", systemImage: "iphone.and.arrow.right.outward")
+                                Label("Library settings", systemImage: "gearshape")
                             }
                         }
                     }
@@ -270,6 +278,10 @@ private struct NowPlayingView: View {
                         Text(player.crossfadeSeconds == 0
                              ? "Crossfade off" : "Crossfade: \(player.crossfadeSeconds) seconds")
                     }
+                    Toggle("Automix (beta)", isOn: Binding(
+                        get: { player.automixEnabled },
+                        set: { player.setAutomix($0) }
+                    ))
                     DisclosureGroup("Queue", isExpanded: $showQueue) {
                         ForEach(player.queue) { entry in
                             Button { player.select(entry) } label: {

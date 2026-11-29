@@ -2,18 +2,6 @@ import AVFoundation
 import Combine
 import Foundation
 
-struct Track: Codable, Equatable, Identifiable {
-    let id: UUID
-    let fileName: String
-    let title: String
-    let artist: String?
-    let album: String?
-
-    var subtitle: String {
-        [artist, album].compactMap { $0 }.joined(separator: " · ")
-    }
-}
-
 @MainActor
 final class MusicLibrary: ObservableObject {
     @Published private(set) var tracks: [Track] = []

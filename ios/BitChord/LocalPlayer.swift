@@ -15,19 +15,29 @@ final class LocalPlayer: ObservableObject {
     @Published private(set) var canGoBack = false
     @Published private(set) var artwork: UIImage?
     @Published private(set) var crossfadeSeconds: Int
+    @Published private(set) var automixEnabled: Bool
     @Published private(set) var lyrics: SongLyrics?
     @Published var errorMessage: String?
 
+    let listenBrainz = ListenBrainz()
+    private var listenStarted: Date?
+    private var listenPosition: Double?
+    private var listenedSeconds = 0.0
+    private var listenSubmitted = false
     private var engine = AVPlayer()
     private struct Crossfade {
         let track: Track
         let player: AVPlayer
         let startsAt: Double
         let duration: Double
+        let rate: Float
     }
     private var crossfade: Crossfade?
     private var attemptedCrossfade = false
     private var crossfadePreparation: Task<Void, Never>?
+    private var beatTask: Task<Void, Never>?
+    private var mixPlan: (next: UUID, pair: BeatAnalysis.Pair)?
+    private var rateRecovery: (initial: Float, start: Double)?
     private var urls: [UUID: URL] = [:]
     private var timer: Any?
     private var playbackObserver: NSKeyValueObservation?
@@ -40,6 +50,7 @@ final class LocalPlayer: ObservableObject {
 
     init() {
         crossfadeSeconds = min(12, max(0, UserDefaults.standard.integer(forKey: "crossfadeSeconds")))
+        automixEnabled = UserDefaults.standard.bool(forKey: "automixEnabled")
         observeEngine()
         configureRemoteCommands()
         updateRemoteCommands()
@@ -61,6 +72,7 @@ final class LocalPlayer: ObservableObject {
     deinit {
         if let timer { engine.removeTimeObserver(timer) }
         crossfadePreparation?.cancel()
+        beatTask?.cancel()
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         if let stallObserver { NotificationCenter.default.removeObserver(stallObserver) }
         for (command, target) in remoteTargets { command.removeTarget(target) }
@@ -84,6 +96,7 @@ final class LocalPlayer: ObservableObject {
         if crossfade?.track.id == track.id { cancelCrossfade() }
         queue.removeAll { $0.id == track.id }
         urls.removeValue(forKey: track.id)
+        prepareMix()
         updateRemoteCommands()
     }
 
@@ -95,6 +108,9 @@ final class LocalPlayer: ObservableObject {
 
     func stop() {
         cancelCrossfade()
+        beatTask?.cancel()
+        mixPlan = nil
+        clearRateRecovery()
         engine.pause()
         clearItemObservers()
         engine.replaceCurrentItem(with: nil)
@@ -128,6 +144,8 @@ final class LocalPlayer: ObservableObject {
     func seek(to seconds: Double) {
         guard current != nil, duration > 0, seconds.isFinite else { return }
         cancelCrossfade()
+        clearRateRecovery()
+        listenPosition = nil
         let target = min(max(0, seconds), duration)
         engine.seek(to: CMTime(seconds: target, preferredTimescale: 600)) { [weak self] finished in
             if finished {
@@ -145,6 +163,15 @@ final class LocalPlayer: ObservableObject {
         cancelCrossfade()
         crossfadeSeconds = value
         UserDefaults.standard.set(value, forKey: "crossfadeSeconds")
+    }
+
+    func setAutomix(_ enabled: Bool) {
+        guard enabled != automixEnabled else { return }
+        cancelCrossfade()
+        clearRateRecovery()
+        automixEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "automixEnabled")
+        prepareMix()
     }
 
     func attachLyrics(_ lyrics: SongLyrics, to track: Track) {
@@ -168,13 +195,14 @@ final class LocalPlayer: ObservableObject {
         }
     }
 
-    private func load(_ track: Track, promotedPlayer: AVPlayer? = nil) {
+    private func load(_ track: Track, promotedPlayer: AVPlayer? = nil, promotionRate: Float = 1) {
         guard let url = urls[track.id], FileManager.default.fileExists(atPath: url.path) else {
             errorMessage = "The file for \(track.title) is missing. Import it again from Files."
             return
         }
 
         clearItemObservers()
+        clearRateRecovery()
         if promotedPlayer != nil { engine.pause() }
         cancelCrossfade()
         if let promotedPlayer {
@@ -187,11 +215,19 @@ final class LocalPlayer: ObservableObject {
         }
         let item = promotedPlayer?.currentItem ?? AVPlayerItem(url: url)
         current = track
+        listenStarted = nil
+        listenPosition = nil
+        listenedSeconds = 0
+        listenSubmitted = false
         artwork = nil
         lyrics = nil
         duration = 0
         elapsed = 0
         if promotedPlayer == nil { engine.replaceCurrentItem(with: item) }
+        if promotionRate != 1 {
+            engine.defaultRate = promotionRate
+            rateRecovery = (promotionRate, engine.currentTime().seconds)
+        }
         let itemID = ObjectIdentifier(item)
         itemObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] _, _ in
             Task { @MainActor in
@@ -228,6 +264,7 @@ final class LocalPlayer: ObservableObject {
         }
         updateRemoteCommands()
         play()
+        prepareMix()
         artworkTask = Task { [weak self] in
             guard let image = await Self.loadArtwork(for: item.asset),
                   !Task.isCancelled, let self else { return }
@@ -254,6 +291,13 @@ final class LocalPlayer: ObservableObject {
     }
 
     private func updateCrossfade() {
+        if let recovery = rateRecovery {
+            let fraction = min(1, max(0, (elapsed - recovery.start) / 2))
+            let rate = recovery.initial + Float(fraction) * (1 - recovery.initial)
+            engine.defaultRate = rate
+            if engine.timeControlStatus == .playing && abs(engine.rate - rate) > 0.004 { engine.rate = rate }
+            if fraction == 1 { clearRateRecovery() }
+        }
         if let fade = crossfade {
             if fade.player.currentItem?.status == .failed {
                 cancelCrossfade()
@@ -274,7 +318,8 @@ final class LocalPlayer: ObservableObject {
             return
         }
 
-        let window = min(Double(crossfadeSeconds), duration / 2)
+        let smart = mixPlan
+        let window = min(smart != nil ? max(6, Double(crossfadeSeconds)) : Double(crossfadeSeconds), duration / 2)
         let remaining = duration - elapsed
         guard !attemptedCrossfade, engine.timeControlStatus == .playing,
               window > 0, remaining > 0.25, remaining <= window,
@@ -291,10 +336,26 @@ final class LocalPlayer: ObservableObject {
             let overlap = min(remaining, length.seconds / 2)
             guard overlap > 0.25, self.duration - self.elapsed > 0.25 else { return }
             let startsAt = max(self.elapsed, self.duration - overlap)
-            let incoming = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+            let incomingItem = AVPlayerItem(asset: asset)
+            incomingItem.audioTimePitchAlgorithm = .spectral
+            let incoming = AVPlayer(playerItem: incomingItem)
             incoming.volume = 0
+            if let smart, smart.next == track.id {
+                let pair = smart.pair
+                let sinceBeat = pair.outgoing.elapsedSinceBeat(at: startsAt)
+                let incomingPhase = pair.incoming.elapsedSinceBeat(at: 0)
+                let offset = max(0, pair.incoming.period - incomingPhase + sinceBeat * pair.incomingRate)
+                    .truncatingRemainder(dividingBy: pair.incoming.period)
+                if offset > 0.025 {
+                    _ = await incoming.seek(to: CMTime(seconds: offset, preferredTimescale: 600),
+                                            toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+                guard !Task.isCancelled, self.engine.currentItem === item,
+                      self.duration - self.elapsed > 0.25 else { return }
+                incoming.defaultRate = Float(pair.incomingRate)
+            }
             self.crossfade = Crossfade(track: track, player: incoming, startsAt: startsAt,
-                                       duration: self.duration - startsAt)
+                                       duration: self.duration - startsAt, rate: incoming.defaultRate)
             // For a short incoming track, wait until its shorter overlap window.
             if self.elapsed >= startsAt { incoming.play() }
         }
@@ -305,7 +366,7 @@ final class LocalPlayer: ObservableObject {
         crossfade = nil
         if fade.player.currentItem?.status == .readyToPlay && fade.player.currentTime().seconds > 0 {
             fade.player.volume = 1
-            load(fade.track, promotedPlayer: fade.player)
+            load(fade.track, promotedPlayer: fade.player, promotionRate: fade.rate)
         } else {
             fade.player.pause()
             load(fade.track)
@@ -321,6 +382,33 @@ final class LocalPlayer: ObservableObject {
         engine.volume = 1
     }
 
+    private func prepareMix() {
+        beatTask?.cancel()
+        mixPlan = nil
+        guard automixEnabled, let track = current, let next = adjacent(offset: 1),
+              let outgoing = urls[track.id], let incoming = urls[next.id] else { return }
+        beatTask = Task { [weak self] in
+            let analysis = Task.detached(priority: .utility) {
+                BeatAnalysis.analyze(outgoing: outgoing, incoming: incoming)
+            }
+            let pair = await withTaskCancellationHandler {
+                await analysis.value
+            } onCancel: {
+                analysis.cancel()
+            }
+            guard !Task.isCancelled, let self, self.current?.id == track.id,
+                  self.adjacent(offset: 1)?.id == next.id, let pair else { return }
+            self.mixPlan = (next.id, pair)
+        }
+    }
+
+    private func clearRateRecovery() {
+        guard rateRecovery != nil else { return }
+        rateRecovery = nil
+        engine.defaultRate = 1
+        if engine.timeControlStatus == .playing { engine.rate = 1 }
+    }
+
     private func adjacent(offset: Int) -> Track? {
         guard let current, let index = queue.firstIndex(where: { $0.id == current.id }),
               queue.indices.contains(index + offset) else { return nil }
@@ -334,6 +422,7 @@ final class LocalPlayer: ObservableObject {
         let length = item.duration.seconds
         if time.isFinite { elapsed = max(0, time) }
         if length.isFinite, length > 0 { duration = length }
+        measureListen()
         updateRemoteCommands()
         if oldDuration != duration { publishNowPlaying() }
     }
@@ -341,6 +430,22 @@ final class LocalPlayer: ObservableObject {
     private func readPlaybackState() {
         isPlaying = current != nil && engine.timeControlStatus != .paused
         publishNowPlaying()
+    }
+
+    private func measureListen() {
+        guard listenBrainz.connected, !listenSubmitted, engine.timeControlStatus == .playing,
+              let current, duration > 0 else {
+            listenPosition = nil
+            return
+        }
+        let step = elapsed - (listenPosition ?? elapsed)
+        listenPosition = elapsed
+        if listenStarted == nil { listenStarted = Date() }
+        if step > 0, step <= 0.75 { listenedSeconds += step / Double(max(0.1, engine.rate)) }
+        if let start = listenStarted, listenedSeconds >= min(duration / 2, 240) {
+            listenSubmitted = true
+            listenBrainz.submit(track: current, startedAt: start)
+        }
     }
 
     private func publishNowPlaying() {
