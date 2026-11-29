@@ -206,3 +206,16 @@ let sourceStream = try await source.stream(sourceSongs[0], manifest: sourceManif
 require(sourceStream.absoluteString == "https://media.example/track.m3u8",
         "BitChord add-on failed to resolve the requested stream")
 print("BitChord add-on manifest, search, artwork and stream protocol tests passed.")
+
+let bassBand = EqualizerBand(hertz: 120, sampleRate: 48_000, gain: 6)
+var bassHistory = EqualizerBand.History()
+var peak: Float = 0
+for index in 0..<4_800 {
+    let sample = Float(0.25 * sin(2 * Double.pi * 120 * Double(index) / 48_000))
+    let result = bassBand.apply(sample, history: &bassHistory)
+    if index >= 2_400 { peak = max(peak, abs(result)) }
+}
+require((0.48...0.52).contains(peak), "Bass boost did not apply the configured 6 dB gain")
+let audioMix = await LocalEqualizer.mix(for: AVURLAsset(url: waveURL), settings: .init(enabled: true, bass: 5))
+require(audioMix?.inputParameters.first?.audioTapProcessor != nil, "The local equalizer did not create an audio tap")
+print("Equalizer response and local audio tap tests passed.")

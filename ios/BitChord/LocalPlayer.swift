@@ -31,6 +31,7 @@ final class LocalPlayer: ObservableObject {
     @Published private(set) var sleepFadeEnabled: Bool
     @Published private(set) var streamQuality: StreamQuality
     @Published private(set) var cellularQuality: StreamQuality
+    @Published private(set) var equalizer: EqualizerSettings
     @Published var errorMessage: String?
     var beforePlayback: (() -> Void)?
 
@@ -94,6 +95,8 @@ final class LocalPlayer: ObservableObject {
         streamQuality = StreamQuality(rawValue: UserDefaults.standard.integer(forKey: "directStreamQuality")) ?? .automatic
         cellularQuality = (UserDefaults.standard.object(forKey: "directStreamCellularQuality") as? Int)
             .flatMap(StreamQuality.init(rawValue:)) ?? .dataSaver
+        equalizer = UserDefaults.standard.data(forKey: "localEqualizer")
+            .flatMap { try? JSONDecoder().decode(EqualizerSettings.self, from: $0) } ?? .init()
         observeEngine()
         retryScrobbles()
     }
@@ -188,6 +191,27 @@ final class LocalPlayer: ObservableObject {
     private func applyStreamQuality(to item: AVPlayerItem) {
         item.preferredPeakBitRate = Double(streamQuality.rawValue)
         item.preferredPeakBitRateForExpensiveNetworks = Double(cellularQuality.rawValue)
+    }
+
+    func setEqualizer(_ configuration: EqualizerSettings) {
+        guard equalizer != configuration else { return }
+        equalizer = configuration
+        if let encoded = try? JSONEncoder().encode(configuration) {
+            UserDefaults.standard.set(encoded, forKey: "localEqualizer")
+        }
+        for item in engine.items() { configureEqualizer(for: item) }
+        if let incoming = crossfade?.player.currentItem { configureEqualizer(for: incoming) }
+    }
+
+    private func configureEqualizer(for item: AVPlayerItem) {
+        guard equalizer.active else { item.audioMix = nil; return }
+        let configuration = equalizer
+        Task { [weak self, weak item] in
+            guard let item else { return }
+            let mix = await LocalEqualizer.mix(for: item.asset, settings: configuration)
+            guard self?.equalizer == configuration, !Task.isCancelled else { return }
+            item.audioMix = mix
+        }
     }
 
     func select(_ track: Track) {
@@ -541,6 +565,7 @@ final class LocalPlayer: ObservableObject {
         if promotedPlayer == nil && adoptedItem == nil {
             item.audioTimePitchAlgorithm = .spectral
             if !url.isFileURL { applyStreamQuality(to: item) }
+            else { configureEqualizer(for: item) }
             engine.pause()
             engine.removeAllItems()
             engine.insert(item, after: nil)
@@ -638,6 +663,7 @@ final class LocalPlayer: ObservableObject {
             clearPreload()
             let item = AVPlayerItem(url: url)
             item.audioTimePitchAlgorithm = .spectral
+            configureEqualizer(for: item)
             guard engine.canInsert(item, after: currentItem) else { return }
             engine.insert(item, after: currentItem)
             preloaded = (next, url, item)
@@ -720,6 +746,7 @@ final class LocalPlayer: ObservableObject {
             let startsAt = max(self.elapsed, self.duration - overlap)
             let incomingItem = AVPlayerItem(asset: asset)
             incomingItem.audioTimePitchAlgorithm = .spectral
+            self.configureEqualizer(for: incomingItem)
             let incoming = AVQueuePlayer(items: [incomingItem])
             incoming.actionAtItemEnd = .pause
             incoming.volume = 0

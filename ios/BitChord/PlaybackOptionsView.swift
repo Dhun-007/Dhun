@@ -69,6 +69,30 @@ struct PlaybackOptionsView: View {
                     .disabled(!animatedArtwork)
             }
 
+            Section {
+                Toggle("Equalizer", isOn: Binding(
+                    get: { player.equalizer.enabled },
+                    set: { enabled in
+                        var value = player.equalizer
+                        value.enabled = enabled
+                        player.setEqualizer(value)
+                    }
+                ))
+                if player.equalizer.enabled {
+                    Menu("Equalizer presets", systemImage: "slider.horizontal.3") {
+                        Button("Flat") { player.setEqualizer(.init(enabled: true)) }
+                        Button("Bass boost") { player.setEqualizer(.init(enabled: true, bass: 5)) }
+                        Button("Vocals") { player.setEqualizer(.init(enabled: true, bass: -2, mid: 4)) }
+                        Button("Treble boost") { player.setEqualizer(.init(enabled: true, treble: 5)) }
+                    }
+                    equalizerBand("Bass", band: \.bass)
+                    equalizerBand("Mid", band: \.mid)
+                    equalizerBand("Treble", band: \.treble)
+                }
+            } footer: {
+                Text("The equalizer applies to supported local audio files.")
+            }
+
             if player.current != nil {
                 Section("Stats for nerds") {
                     if let details = player.audioDetails {
@@ -96,6 +120,19 @@ struct PlaybackOptionsView: View {
             }
         }
         .navigationTitle("Playback")
+    }
+
+    private func equalizerBand(_ label: String, band: WritableKeyPath<EqualizerSettings, Double>) -> some View {
+        Stepper(value: Binding(
+            get: { player.equalizer[keyPath: band] },
+            set: { gain in
+                var value = player.equalizer
+                value[keyPath: band] = gain
+                player.setEqualizer(value)
+            }
+        ), in: -12...12, step: 1) {
+            LabeledContent(label, value: "\(player.equalizer[keyPath: band].formatted(.number.sign(strategy: .always()))) dB")
+        }
     }
 }
 
