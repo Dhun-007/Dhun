@@ -71,6 +71,15 @@ struct CatalogSearchView: View {
                         }
                     }
                 }
+                if !results.stations.isEmpty {
+                    Section("Stations") {
+                        ForEach(results.stations) { station in
+                            Button { catalog.play([station], stopLocal: stopLocal) } label: {
+                                CatalogRow(title: station.name, subtitle: "", artwork: station.artwork)
+                            }.foregroundStyle(.primary)
+                        }
+                    }
+                }
             }
             if !videos.isEmpty || videoError != nil {
                 Section("YouTube videos") {
@@ -119,7 +128,8 @@ struct CatalogSearchView: View {
     private var hasResults: Bool {
         if !videos.isEmpty { return true }
         guard let results else { return false }
-        return !results.songs.isEmpty || !results.albums.isEmpty || !results.artists.isEmpty || !results.playlists.isEmpty
+        return !results.songs.isEmpty || !results.albums.isEmpty || !results.artists.isEmpty ||
+            !results.playlists.isEmpty || !results.stations.isEmpty
     }
 
     private struct SearchState: Equatable {
@@ -155,7 +165,7 @@ struct CatalogSearchView: View {
     private func searchAppleMusic(_ term: String) async -> Result<MusicCatalogSearchResponse?, Error> {
         guard authorization == .authorized else { return .success(nil) }
         do {
-            var request = MusicCatalogSearchRequest(term: term, types: [Song.self, Album.self, Artist.self, Playlist.self])
+            var request = MusicCatalogSearchRequest(term: term, types: [Song.self, Album.self, Artist.self, Playlist.self, Station.self])
             request.limit = 15
             return .success(try await request.response())
         } catch { return .failure(error) }

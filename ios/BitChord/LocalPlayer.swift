@@ -795,7 +795,8 @@ final class LocalPlayer: ObservableObject {
     }
 
     private func readPlaybackState() {
-        isPlaying = current != nil && engine.timeControlStatus != .paused
+        guard current != nil else { return }
+        isPlaying = engine.timeControlStatus != .paused
         publishNowPlaying()
     }
 

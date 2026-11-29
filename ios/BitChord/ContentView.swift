@@ -95,7 +95,7 @@ struct ContentView: View {
             .tabItem { Label("Library", systemImage: "music.note.list") }
 
             NavigationStack {
-                RadioView(library: library, player: player, stopPlayback: stopPlayback)
+                RadioView(library: library, player: player, catalog: catalog, stopPlayback: stopPlayback)
                     .safeAreaInset(edge: .bottom, spacing: 0) { activeMiniPlayer }
             }
             .tabItem { Label("Radio", systemImage: "dot.radiowaves.left.and.right") }

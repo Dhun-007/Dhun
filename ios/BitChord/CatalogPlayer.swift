@@ -146,6 +146,18 @@ struct CatalogNowPlaying: View {
                         .buttonStyle(.bordered)
                         .font(.title2)
                         .frame(maxWidth: .infinity)
+                        if duration != nil {
+                            Toggle("Shuffle", isOn: Binding(get: { state.shuffleMode == .songs },
+                                                            set: { state.shuffleMode = $0 ? .songs : .off }))
+                            Picker("Repeat", selection: Binding(
+                                get: { state.repeatMode ?? MusicPlayer.RepeatMode.none },
+                                set: { state.repeatMode = $0 }
+                            )) {
+                                Text("Off").tag(MusicPlayer.RepeatMode.none)
+                                Text("All tracks").tag(MusicPlayer.RepeatMode.all)
+                                Text("One track").tag(MusicPlayer.RepeatMode.one)
+                            }
+                        }
                         if queue.entries.count > 1 {
                             Text("Queue").font(.headline)
                             ForEach(queue.entries) { queued in
