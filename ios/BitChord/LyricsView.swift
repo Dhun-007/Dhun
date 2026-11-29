@@ -7,6 +7,8 @@ struct LyricsView: View {
     @State private var showImporter = false
     @State private var isLookingUp = false
     @State private var status: String?
+    @State private var selectedLines: Set<Int> = []
+    @State private var selecting = false
 
     var body: some View {
         VStack {
@@ -46,7 +48,29 @@ struct LyricsView: View {
                         .disabled(player.current == nil)
                     Button("Find on LRCLIB", systemImage: "magnifyingglass", action: lookup)
                         .disabled(isLookingUp || player.current?.artist == nil)
+                    if player.lyrics != nil {
+                        Button(selecting ? "Cancel selection" : "Select lines to share",
+                               systemImage: "quote.bubble") {
+                            selecting.toggle()
+                            selectedLines.removeAll()
+                        }
+                    }
                 }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if selecting {
+                HStack {
+                    Button("Cancel") {
+                        selecting = false
+                        selectedLines.removeAll()
+                    }
+                    Spacer()
+                    ShareLink("Share lyrics", item: sharedLyrics)
+                        .disabled(selectedLines.isEmpty)
+                }
+                .padding()
+                .background(.regularMaterial)
             }
         }
         .fileImporter(isPresented: $showImporter,
@@ -63,6 +87,16 @@ struct LyricsView: View {
             }
         }
         .onChange(of: player.current?.id) { _, _ in status = nil }
+        .onChange(of: player.lyrics) { _, _ in
+            selecting = false
+            selectedLines.removeAll()
+        }
+    }
+
+    private var sharedLyrics: String {
+        let lines = player.lyrics?.lines.filter { selectedLines.contains($0.id) }.map(\.text) ?? []
+        let attribution = [player.current?.title, player.current?.artist].compactMap { $0 }.joined(separator: " · ")
+        return (lines + ["", attribution]).joined(separator: "\n")
     }
 
     private func lyric(_ line: SongLyrics.Line, active: Int?) -> some View {
@@ -77,16 +111,29 @@ struct LyricsView: View {
         }
 
         return Button {
-            if let start = line.start { player.seek(to: start) }
+            if selecting {
+                if selectedLines.remove(line.id) == nil { selectedLines.insert(line.id) }
+            } else if let start = line.start {
+                player.seek(to: start)
+            }
         } label: {
-            Text(rendered)
-                .font(.title2.weight(highlighted ? .bold : .semibold))
-                .foregroundStyle(highlighted || line.start == nil ? .primary : .secondary)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .firstTextBaseline) {
+                if selecting {
+                    Image(systemName: selectedLines.contains(line.id) ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                }
+                Text(rendered)
+                    .font(.title2.weight(highlighted ? .bold : .semibold))
+                    .foregroundStyle(highlighted || line.start == nil ? .primary : .secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .buttonStyle(.plain)
-        .disabled(line.start == nil)
+        .accessibilityAddTraits(selectedLines.contains(line.id) ? .isSelected : [])
+        .disabled(selecting ? line.text.isEmpty || (selectedLines.count >= 5 && !selectedLines.contains(line.id))
+                            : line.start == nil)
     }
 
     private func lookup() {

@@ -106,3 +106,33 @@ require(silence.count == 1 && silence.first?.contains(2) == true,
         "Local PCM analysis did not find the silent section")
 require(silence.first?.contains(3.1) == false, "Local PCM analysis would skip audible music")
 print("Playback queue, speed, sleep fade, and silence tests passed.")
+
+try MainActor.assumeIsolated {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Replay-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let firstID = UUID()
+    let secondID = UUID()
+    let first = ListeningReplay(storageURL: directory.appendingPathComponent("first.json"), installationID: firstID)
+    let secondURL = directory.appendingPathComponent("second.json")
+    let second = ListeningReplay(storageURL: secondURL, installationID: secondID)
+    let date = Date()
+    let year = Calendar.current.component(.year, from: date)
+    let track = Track(id: UUID(), fileName: "a.wav", title: "Song", artist: "Artist", album: "Album")
+    let copy = Track(id: UUID(), fileName: "b.wav", title: "Song", artist: "Artist", album: "Album")
+    first.add(track: track, played: 1, content: 1, at: 0, countedPlay: true, date: date)
+    second.add(track: copy, played: 1, content: 1, at: 0, countedPlay: true, date: date)
+    let backup = try first.exportBackup()
+    let merged = try second.importBackup(backup)
+    let duplicate = try second.importBackup(backup)
+    let ownBackup = try first.importBackup(backup)
+    require(merged && !duplicate && !ownBackup, "Replay import did not detect repeated histories")
+    let reopened = ListeningReplay(storageURL: secondURL, installationID: secondID)
+    let combined = reopened.summary(for: year)
+    require(combined.tracks.count == 1 && combined.plays == 2 && combined.seconds == 2,
+            "Replay did not combine the same song across installations")
+    do {
+        _ = try reopened.importBackup(Data("{\"version\":999}".utf8))
+        require(false, "Replay accepted an invalid backup")
+    } catch ListeningReplay.BackupError.invalid {}
+    print("Replay backup, duplicate detection, and persistence tests passed.")
+}

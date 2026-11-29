@@ -15,9 +15,9 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      - name: Test lyrics, beat analysis, links, room timing, and MediaStore import
+      - name: Test playback, Replay backups, lyrics, links, rooms, and MediaStore import
         run: |
-          xcrun swiftc -o "$RUNNER_TEMP/bit-chord-tests" ios/BitChord/{Track,SongLyrics,BeatAnalysis,YouTubeAPI,RoomModels,AndroidMediaStore,PlaybackRules,LocalAudioAnalysis}.swift ios/Tests/main.swift
+          xcrun swiftc -o "$RUNNER_TEMP/bit-chord-tests" ios/BitChord/{Track,SongLyrics,BeatAnalysis,YouTubeAPI,RoomModels,AndroidMediaStore,PlaybackRules,LocalAudioAnalysis,ListeningReplay}.swift ios/Tests/main.swift
           "$RUNNER_TEMP/bit-chord-tests"
       - name: Build for iOS Simulator
         run: >

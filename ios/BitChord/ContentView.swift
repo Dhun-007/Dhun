@@ -83,6 +83,14 @@ struct ContentView: View {
             .tabItem { Label("Library", systemImage: "music.note.list") }
 
             NavigationStack {
+                RadioView(library: library, player: player)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if let track = player.current { miniPlayer(track) }
+                    }
+            }
+            .tabItem { Label("Radio", systemImage: "dot.radiowaves.left.and.right") }
+
+            NavigationStack {
                 YouTubeView(pauseLocalPlayer: player.stop)
             }
             .tabItem { Label("YouTube", systemImage: "play.rectangle") }
@@ -99,7 +107,7 @@ struct ContentView: View {
                     }
             }
         }
-        .alert("BitChord", isPresented: Binding(
+        .alert("Dhun", isPresented: Binding(
             get: { importMessage != nil || player.errorMessage != nil },
             set: { if !$0 { importMessage = nil; player.errorMessage = nil } }
         )) {

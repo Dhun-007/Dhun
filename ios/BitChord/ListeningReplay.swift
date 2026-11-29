@@ -46,21 +46,66 @@ final class ListeningReplay: ObservableObject {
     private struct Store: Codable {
         var months: [String: ReplayMonth] = [:]
         var sections: [UUID: [Int: Double]] = [:]
+        var imported: [UUID: Backup]?
     }
 
+    private struct Backup: Codable {
+        let version: Int
+        let device: UUID
+        let exportedAt: Date
+        let months: [String: ReplayMonth]
+    }
+
+    private struct TrackKey: Hashable {
+        let id: UUID?
+        let title: String
+        let artist: String?
+        let album: String?
+
+        init(_ track: ReplayTrack) {
+            id = track.artist == nil ? track.id : nil
+            title = track.artist == nil ? "" : track.title
+            artist = track.artist
+            album = track.artist == nil ? nil : track.album
+        }
+    }
+
+    enum BackupError: LocalizedError {
+        case invalid, tooLarge, unavailable, tooManyDevices
+
+        var errorDescription: String? {
+            switch self {
+            case .invalid: "This file is invalid or uses an unsupported Replay backup format."
+            case .tooLarge: "Replay backups must be smaller than 16 MB."
+            case .unavailable: "Replay storage is unavailable."
+            case .tooManyDevices: "Replay can combine backups from up to 25 other installations."
+            }
+        }
+    }
+
+    static let backupLimit = 16 * 1024 * 1024
     private var data = Store()
     private var dirty = false
     private var secondsSinceSave = 0.0
     private let url: URL?
     private let dateFormat = DateFormatter()
+    private let deviceID: UUID
 
-    init() {
+    init(storageURL: URL? = nil, installationID: UUID? = nil) {
+        if let installationID {
+            deviceID = installationID
+        } else {
+            let key = "replayBackupInstallation"
+            deviceID = UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
+            UserDefaults.standard.set(deviceID.uuidString, forKey: key)
+        }
         dateFormat.calendar = Calendar(identifier: .gregorian)
         dateFormat.locale = Locale(identifier: "en_US_POSIX")
         dateFormat.dateFormat = "yyyy-MM"
         let support = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                    appropriateFor: nil, create: true)
-        url = support?.appendingPathComponent("BitChord", isDirectory: true).appendingPathComponent("replay.json")
+        url = storageURL ?? support?.appendingPathComponent("BitChord", isDirectory: true)
+            .appendingPathComponent("replay.json")
         if let url, FileManager.default.fileExists(atPath: url.path) {
             do {
                 data = try JSONDecoder().decode(Store.self, from: Data(contentsOf: url))
@@ -71,27 +116,68 @@ final class ListeningReplay: ObservableObject {
     }
 
     var years: [Int] {
-        Set(data.months.keys.compactMap { Int($0.prefix(4)) }).sorted(by: >)
+        Set(histories.flatMap { $0.keys.compactMap { Int($0.prefix(4)) } }).sorted(by: >)
+    }
+
+    private var histories: [[String: ReplayMonth]] {
+        [data.months] + (data.imported ?? [:]).values.map(\.months)
     }
 
     func summary(for year: Int) -> ReplayYear {
-        var merged: [UUID: ReplayTrack] = [:]
-        let months = data.months.keys.filter { $0.hasPrefix("\(year)-") }.sorted()
-        for month in months {
-            for track in data.months[month]?.tracks.values ?? [:].values {
-                if let previous = merged[track.id] {
+        var merged: [TrackKey: ReplayTrack] = [:]
+        for history in histories {
+            for month in history.keys.filter({ $0.hasPrefix("\(year)-") }).sorted() {
+                for track in history[month]?.tracks.values ?? [:].values {
+                    let key = TrackKey(track)
                     var updated = track
-                    updated.seconds += previous.seconds
-                    updated.plays += previous.plays
-                    merged[track.id] = updated
-                } else {
-                    merged[track.id] = track
+                    if let previous = merged[key] {
+                        updated.seconds += previous.seconds
+                        updated.plays += previous.plays
+                    }
+                    merged[key] = updated
                 }
             }
         }
         return ReplayYear(tracks: merged.values.sorted {
-            $0.seconds == $1.seconds ? $0.title < $1.title : $0.seconds > $1.seconds
+            if $0.seconds != $1.seconds { return $0.seconds > $1.seconds }
+            if $0.title != $1.title { return $0.title < $1.title }
+            return $0.id.uuidString < $1.id.uuidString
         })
+    }
+
+    func exportBackup() throws -> Data {
+        guard url != nil, status != "Replay history could not be read." else { throw BackupError.unavailable }
+        let backup = Backup(version: 1, device: deviceID, exportedAt: Date(), months: data.months)
+        let contents = try JSONEncoder().encode(backup)
+        guard contents.count <= Self.backupLimit else { throw BackupError.tooLarge }
+        return contents
+    }
+
+    @discardableResult
+    func importBackup(_ contents: Data) throws -> Bool {
+        guard let url, status != "Replay history could not be read." else { throw BackupError.unavailable }
+        guard contents.count <= Self.backupLimit else { throw BackupError.tooLarge }
+        guard let backup = try? JSONDecoder().decode(Backup.self, from: contents), backup.version == 1,
+              backup.months.allSatisfy({ month, value in
+                  month.range(of: "^[0-9]{4}-(0[1-9]|1[0-2])$", options: .regularExpression) != nil &&
+                  value.tracks.allSatisfy { id, track in
+                      id == track.id && (0...2678400).contains(track.seconds) && (0...2678400).contains(track.plays)
+                  }
+              }) else { throw BackupError.invalid }
+        guard backup.device != deviceID else { return false }
+        var imports = data.imported ?? [:]
+        if let previous = imports[backup.device] {
+            guard previous.exportedAt < backup.exportedAt else { return false }
+        } else if imports.count >= 25 {
+            throw BackupError.tooManyDevices
+        }
+        imports[backup.device] = backup
+        var updated = data
+        updated.imported = imports
+        try write(updated, to: url)
+        data = updated
+        didSave()
+        return true
     }
 
     func add(track: Track, played seconds: Double, content: Double, at position: Double,
@@ -126,15 +212,23 @@ final class ListeningReplay: ObservableObject {
     func flush() {
         guard dirty, let url else { return }
         do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(data).write(to: url, options: .atomic)
-            dirty = false
-            secondsSinceSave = 0
-            status = nil
-            revision += 1
+            try write(data, to: url)
+            didSave()
         } catch {
             status = "Replay could not save your latest listening activity."
             secondsSinceSave = 0
         }
+    }
+
+    private func write(_ store: Store, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(store).write(to: url, options: .atomic)
+    }
+
+    private func didSave() {
+        dirty = false
+        secondsSinceSave = 0
+        status = nil
+        revision += 1
     }
 }
