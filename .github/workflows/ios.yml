@@ -69,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           app="$RUNNER_TEMP/bit-chord-device/Build/Products/Release-iphoneos/BitChord.app"
-          xcrun lipo -verify_arch arm64 "$app/BitChord"
+          xcrun lipo "$app/BitChord" -verify_arch arm64
           mkdir -p "$RUNNER_TEMP/bit-chord-device/package/Payload"
           ditto "$app" "$RUNNER_TEMP/bit-chord-device/package/Payload/BitChord.app"
           ditto -c -k --keepParent "$RUNNER_TEMP/bit-chord-device/package/Payload" "$RUNNER_TEMP/BitChord-unsigned.ipa"
