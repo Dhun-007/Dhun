@@ -45,10 +45,25 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           app="$RUNNER_TEMP/bit-chord-build/Build/Products/Debug-iphonesimulator/BitChord.app"
           xcrun simctl install "$device" "$app"
-          xcrun simctl launch "$device" com.music.bitchord.ios
+          dump_crash() {
+            xcrun simctl spawn "$device" log show --last 4m --style compact \
+              --predicate 'process == "BitChord" OR eventMessage CONTAINS[c] "com.music.bitchord.ios"' | tail -160 || true
+            for folder in "$HOME/Library/Logs/DiagnosticReports" "$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Library/Logs/CrashReporter"; do
+              if [ -d "$folder" ]; then
+                find "$folder" -iname 'BitChord*.ips' -mmin -10 -print -exec head -c 16000 {} \; || true
+              fi
+            done
+          }
+          if ! xcrun simctl launch "$device" com.music.bitchord.ios; then
+            dump_crash
+            exit 1
+          fi
           sleep 3
           xcrun simctl spawn "$device" launchctl list > "$RUNNER_TEMP/bit-chord-processes.txt"
-          grep -F 'UIKitApplication:com.music.bitchord.ios' "$RUNNER_TEMP/bit-chord-processes.txt"
+          if ! grep -F 'UIKitApplication:com.music.bitchord.ios' "$RUNNER_TEMP/bit-chord-processes.txt"; then
+            dump_crash
+            exit 1
+          fi
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/BitChord-simulator.png"
       - name: Upload simulator screenshot
         uses: actions/upload-artifact@v4
