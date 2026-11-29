@@ -29,6 +29,7 @@ final class LocalPlayer: ObservableObject {
     @Published private(set) var sleepAfterTrack = false
     @Published private(set) var sleepFadeEnabled: Bool
     @Published var errorMessage: String?
+    var beforePlayback: (() -> Void)?
 
     let listenBrainz = ListenBrainz()
     let lastFM = LastFM()
@@ -389,6 +390,7 @@ final class LocalPlayer: ObservableObject {
 
     private func play() {
         guard current != nil else { return }
+        beforePlayback?()
         if duration > 0, elapsed >= duration - 0.1 { seek(to: 0) }
         do {
             let session = AVAudioSession.sharedInstance()

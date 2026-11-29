@@ -32,9 +32,12 @@ struct YouTubeDiscoverView: View {
             Section(selection == "Trending" ? "Trending music in your region" : "\(selection) on YouTube") {
                 ForEach(videos) { video in
                     Button { selected = video } label: {
-                        VStack(alignment: .leading) {
-                            Text(video.title)
-                            if let channel = video.channel { Text(channel).font(.caption).foregroundStyle(.secondary) }
+                        HStack(spacing: 12) {
+                            YouTubeThumbnail(url: video.thumbnail)
+                            VStack(alignment: .leading) {
+                                Text(video.title).lineLimit(2)
+                                if let channel = video.channel { Text(channel).font(.caption).foregroundStyle(.secondary) }
+                            }
                         }
                         .foregroundStyle(.primary)
                     }
@@ -64,5 +67,24 @@ struct YouTubeDiscoverView: View {
         .sheet(item: $selected) { video in
             YouTubePlayerView(video: video).onAppear(perform: stopLocalPlayer)
         }
+    }
+}
+
+struct YouTubeThumbnail: View {
+    let url: URL?
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(.quaternary)
+                    .overlay { Image(systemName: "play.rectangle").foregroundStyle(.secondary) }
+            }
+        }
+        .frame(width: 64, height: 42)
+        .clipShape(.rect(cornerRadius: 7))
+        .accessibilityHidden(true)
     }
 }

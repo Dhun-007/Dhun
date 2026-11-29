@@ -7,12 +7,16 @@ struct BitChordApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var library = MusicLibrary()
     @StateObject private var player = LocalPlayer()
+    @StateObject private var catalog = CatalogPlayer()
 
     var body: some Scene {
         WindowGroup {
-            ContentView(library: library, player: player)
+            ContentView(library: library, player: player, catalog: catalog)
                 .tint(Color(red: 1, green: 0.32, blue: 0.48))
-                .onAppear { AudioDownload.shared.attach(to: library) }
+                .onAppear {
+                    AudioDownload.shared.attach(to: library)
+                    player.beforePlayback = { [weak catalog] in catalog?.stop() }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         player.retryScrobbles()

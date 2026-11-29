@@ -99,7 +99,7 @@ struct YouTubeAPI {
             guard YouTubeVideo.isVideoID(id), seen.insert(id).inserted else { return nil }
             return YouTubeVideo(id: id, title: decodeEntities(snippet.title),
                                 channel: decodeEntities(snippet.channelTitle),
-                                thumbnail: snippet.thumbnails?.medium?.url ?? snippet.thumbnails?.default?.url)
+                                thumbnail: snippet.thumbnails?.best)
         }
     }
 
@@ -142,8 +142,15 @@ struct YouTubeAPI {
     private struct Snippet: Decodable {
         struct Thumbnails: Decodable {
             struct Image: Decodable { let url: URL }
+            let maxres: Image?
+            let standard: Image?
+            let high: Image?
             let medium: Image?
             let `default`: Image?
+
+            var best: URL? {
+                [maxres, standard, high, medium, `default`].compactMap { $0?.url }.first { $0.scheme == "https" }
+            }
         }
 
         let title: String

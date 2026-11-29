@@ -4,8 +4,10 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @ObservedObject var library: MusicLibrary
     @ObservedObject var player: LocalPlayer
+    @ObservedObject var catalog: CatalogPlayer
     @State private var showImporter = false
     @State private var showPlayer = false
+    @State private var showCatalogPlayer = false
     @State private var isImporting = false
     @State private var libraryQuery = ""
     @State private var importMessage: String?
@@ -22,6 +24,18 @@ struct ContentView: View {
 
     var body: some View {
         TabView {
+            NavigationStack {
+                CatalogView(catalog: catalog, stopLocal: player.stop)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { activeMiniPlayer }
+            }
+            .tabItem { Label("Home", systemImage: "house") }
+
+            NavigationStack {
+                CatalogSearchView(catalog: catalog, stopLocal: player.stop)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { activeMiniPlayer }
+            }
+            .tabItem { Label("Search", systemImage: "magnifyingglass") }
+
             NavigationStack {
                 libraryView
                     .navigationTitle("Library")
@@ -57,7 +71,7 @@ struct ContentView: View {
                                         LastFMView(service: player.lastFM)
                                     }
                                     NavigationLink("Spotify") {
-                                        SpotifyView(stopLocalPlayer: player.stop)
+                                        SpotifyView(stopLocalPlayer: stopPlayback)
                                     }
                                     NavigationLink("Discord") {
                                         DiscordPresenceView(service: player.discordPresence, player: player)
@@ -76,22 +90,19 @@ struct ContentView: View {
                             }
                         }
                     }
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if let track = player.current { miniPlayer(track) }
-                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { activeMiniPlayer }
             }
             .tabItem { Label("Library", systemImage: "music.note.list") }
 
             NavigationStack {
-                RadioView(library: library, player: player)
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if let track = player.current { miniPlayer(track) }
-                    }
+                RadioView(library: library, player: player, stopPlayback: stopPlayback)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { activeMiniPlayer }
             }
             .tabItem { Label("Radio", systemImage: "dot.radiowaves.left.and.right") }
 
             NavigationStack {
-                YouTubeView(pauseLocalPlayer: player.stop)
+                YouTubeView(pauseLocalPlayer: stopPlayback)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { activeMiniPlayer }
             }
             .tabItem { Label("YouTube", systemImage: "play.rectangle") }
         }
@@ -107,14 +118,39 @@ struct ContentView: View {
                     }
             }
         }
+        .sheet(isPresented: $showCatalogPlayer) {
+            CatalogNowPlaying(catalog: catalog, state: catalog.player.state, queue: catalog.player.queue)
+        }
         .alert("Dhun", isPresented: Binding(
-            get: { importMessage != nil || player.errorMessage != nil },
-            set: { if !$0 { importMessage = nil; player.errorMessage = nil } }
+            get: { importMessage != nil || player.errorMessage != nil || catalog.errorMessage != nil },
+            set: {
+                if !$0 {
+                    importMessage = nil
+                    player.errorMessage = nil
+                    catalog.errorMessage = nil
+                }
+            }
         )) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(importMessage ?? player.errorMessage ?? "")
+            Text(importMessage ?? player.errorMessage ?? catalog.errorMessage ?? "")
         }
+    }
+
+    @ViewBuilder
+    private var activeMiniPlayer: some View {
+        if catalog.hasQueue {
+            CatalogMiniPlayer(catalog: catalog, state: catalog.player.state, queue: catalog.player.queue) {
+                showCatalogPlayer = true
+            }
+        } else if let track = player.current {
+            miniPlayer(track)
+        }
+    }
+
+    private func stopPlayback() {
+        catalog.stop()
+        player.stop()
     }
 
     @ViewBuilder

@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>$(DEVELOPMENT_LANGUAGE)</string>
     <key>CFBundleDisplayName</key>
-    <string>BitChord</string>
+    <string>Dhun</string>
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
@@ -43,6 +43,8 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>NSAppleMusicUsageDescription</key>
+    <string>Dhun uses Apple Music to stream songs and show personalized recommendations based on your library and listening.</string>
     <key>LSApplicationQueriesSchemes</key>
     <array><string>discord</string></array>
     <key>UIApplicationSceneManifest</key>

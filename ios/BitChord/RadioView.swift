@@ -3,6 +3,7 @@ import SwiftUI
 struct RadioView: View {
     @ObservedObject var library: MusicLibrary
     @ObservedObject var player: LocalPlayer
+    let stopPlayback: () -> Void
     @AppStorage("youtubeTermsAccepted") private var termsAccepted = false
 
     private var artistStations: [(name: String, tracks: [Track])] {
@@ -37,7 +38,7 @@ struct RadioView: View {
                 }
                 if termsAccepted {
                     NavigationLink {
-                        YouTubeDiscoverView(stopLocalPlayer: player.stop)
+                        YouTubeDiscoverView(stopLocalPlayer: stopPlayback)
                     } label: {
                         Label("Browse YouTube music", systemImage: "play.rectangle")
                     }
