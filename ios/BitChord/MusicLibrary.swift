@@ -58,6 +58,41 @@ final class MusicLibrary: ObservableObject {
         directory?.appendingPathComponent(track.fileName)
     }
 
+    func canvas(for track: Track) -> URL? {
+        guard let url = canvasPath(for: track), files.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
+    func saveCanvas(from source: URL, for track: Track) async throws {
+        guard let directory, let destination = canvasPath(for: track), loadError == nil,
+              tracks.contains(where: { $0.id == track.id }) else { throw LibraryError.unavailable }
+        let staged = directory.appendingPathComponent("\(UUID()).mp4")
+        defer { try? files.removeItem(at: staged) }
+        try await Self.copySelectedFile(from: source, to: staged)
+        let size = try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard (1...40_000_000).contains(size) else { throw LibraryError.invalidCanvas }
+        let asset = AVURLAsset(url: staged)
+        let duration = try await asset.load(.duration).seconds
+        guard duration.isFinite, (0.5...30).contains(duration),
+              try await asset.load(.isPlayable),
+              !(try await asset.loadTracks(withMediaType: .video)).isEmpty
+        else { throw LibraryError.invalidCanvas }
+        guard tracks.contains(where: { $0.id == track.id }) else { throw LibraryError.unavailable }
+        if files.fileExists(atPath: destination.path) {
+            _ = try files.replaceItemAt(destination, withItemAt: staged)
+        } else {
+            try files.moveItem(at: staged, to: destination)
+        }
+    }
+
+    func removeCanvas(for track: Track) throws {
+        if let url = canvas(for: track) { try files.removeItem(at: url) }
+    }
+
+    private func canvasPath(for track: Track) -> URL? {
+        directory?.appendingPathComponent("\(track.id.uuidString)-canvas.mp4")
+    }
+
     func isFavorite(_ track: Track) -> Bool { collections.favorites.contains(track.id) }
 
     func toggleFavorite(_ track: Track) throws {
@@ -207,6 +242,7 @@ final class MusicLibrary: ObservableObject {
             try files.removeItem(at: url)
             try? files.removeItem(at: SongLyrics.sidecar(for: url))
         }
+        try? removeCanvas(for: track)
     }
 
     private func save(_ updated: [Track]) throws {
@@ -247,6 +283,7 @@ final class MusicLibrary: ObservableObject {
         case unsupported
         case emptyPlaylistName
         case collectionUnavailable
+        case invalidCanvas
 
         var errorDescription: String? {
             switch self {
@@ -254,6 +291,7 @@ final class MusicLibrary: ObservableObject {
             case .unsupported: return "This file is not playable audio."
             case .emptyPlaylistName: return "Enter a playlist name."
             case .collectionUnavailable: return "The saved collections could not be read."
+            case .invalidCanvas: return "Choose a playable MP4 between half a second and 30 seconds, up to 40 MB."
             }
         }
     }

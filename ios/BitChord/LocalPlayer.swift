@@ -16,6 +16,7 @@ final class LocalPlayer: ObservableObject {
     @Published private(set) var canAdvance = false
     @Published private(set) var canGoBack = false
     @Published private(set) var artwork: UIImage?
+    @Published private(set) var canvasURL: URL?
     @Published private(set) var artworkColor = Color.pink
     @Published private(set) var crossfadeSeconds: Int
     @Published private(set) var automixEnabled: Bool
@@ -60,6 +61,7 @@ final class LocalPlayer: ObservableObject {
     private struct SourceQueue {
         let source: BitChordSource
         let manifest: BitChordSource.Manifest
+        let quality: String
         let songs: [UUID: BitChordSource.Song]
     }
     private var sourceQueue: SourceQueue?
@@ -152,13 +154,13 @@ final class LocalPlayer: ObservableObject {
         load(track)
     }
 
-    func startSource(_ source: BitChordSource, manifest: BitChordSource.Manifest, songs: [BitChordSource.Song],
+    func startSource(_ source: BitChordSource, manifest: BitChordSource.Manifest, quality: String, songs: [BitChordSource.Song],
                      startingAt selected: BitChordSource.Song, url: URL) {
         let entries = songs.map { song in
             (Track(id: UUID(), fileName: "", title: song.title, artist: song.artist, album: song.album), song)
         }
         guard let first = entries.first(where: { $0.1.id == selected.id })?.0 else { return }
-        sourceQueue = SourceQueue(source: source, manifest: manifest,
+        sourceQueue = SourceQueue(source: source, manifest: manifest, quality: quality,
                                   songs: Dictionary(uniqueKeysWithValues: entries.map { ($0.0.id, $0.1) }))
         let tracks = entries.map(\.0)
         sourceOrder = tracks.map(\.id)
@@ -236,6 +238,7 @@ final class LocalPlayer: ObservableObject {
         }
         current = nil
         artwork = nil
+        canvasURL = nil
         artworkColor = .pink
         lyrics = nil
         audioDetails = nil
@@ -486,7 +489,8 @@ final class LocalPlayer: ObservableObject {
         if adoptedItem == nil, urls[track.id] == nil, let sourceQueue, let song = sourceQueue.songs[track.id] {
             streamResolution = Task { [weak self] in
                 do {
-                    let url = try await sourceQueue.source.stream(song, manifest: sourceQueue.manifest)
+                    let url = try await sourceQueue.source.stream(song, manifest: sourceQueue.manifest,
+                                                                  quality: sourceQueue.quality)
                     guard !Task.isCancelled, let self, self.queue.contains(track) else { return }
                     self.streamResolution = nil
                     self.urls[track.id] = url
@@ -528,6 +532,7 @@ final class LocalPlayer: ObservableObject {
         listenedSeconds = 0
         listenSubmitted = false
         artwork = nil
+        canvasURL = sourceQueue?.songs[track.id]?.canvas
         lyrics = nil
         audioDetails = nil
         duration = 0

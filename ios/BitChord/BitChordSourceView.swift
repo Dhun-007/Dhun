@@ -4,6 +4,7 @@ struct BitChordSourceView: View {
     let player: LocalPlayer
     @Environment(\.dismiss) private var dismiss
     @AppStorage("bitChordAddOnAddress") private var savedAddress = ""
+    @AppStorage("bitChordAddOnQuality") private var quality = ""
     @State private var address = ""
     @State private var query = ""
     @State private var source: BitChordSource?
@@ -32,6 +33,16 @@ struct BitChordSourceView: View {
                 }
                 if let manifest {
                     Section(manifest.name ?? "Search music") {
+                        if !manifest.qualities.isEmpty {
+                            Picker("Source audio quality", selection: $quality) {
+                                Text("Source default").tag("")
+                                ForEach(manifest.qualities) { Text($0.title).tag($0.id) }
+                            }
+                            .disabled(isBusy)
+                            .onChange(of: quality) { _, _ in songs = [] }
+                        }
+                        Button("Test source", systemImage: "checkmark.circle", action: testSource)
+                            .disabled(isBusy)
                         TextField("Song, artist, or album", text: $query)
                             .submitLabel(.search)
                             .onSubmit(search)
@@ -94,6 +105,8 @@ struct BitChordSourceView: View {
             try Task.checkCancellation()
             source = candidate
             manifest = details
+            if savedAddress != candidate.baseURL.absoluteString ||
+                !details.qualities.contains(where: { $0.id == quality }) { quality = "" }
             savedAddress = candidate.baseURL.absoluteString
         }
     }
@@ -102,6 +115,7 @@ struct BitChordSourceView: View {
         operation?.cancel()
         isBusy = false
         savedAddress = ""
+        quality = ""
         address = ""
         source = nil
         manifest = nil
@@ -113,19 +127,28 @@ struct BitChordSourceView: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let source, let manifest, !term.isEmpty else { return }
         run {
-            let matches = try await source.search(term, manifest: manifest)
+            let matches = try await source.search(term, manifest: manifest, quality: quality)
             try Task.checkCancellation()
             songs = matches
             if matches.isEmpty { message = "No tracks matched your search." }
         }
     }
 
+    private func testSource() {
+        guard let source, let manifest else { return }
+        run {
+            _ = try await source.search("music", manifest: manifest, quality: quality)
+            try Task.checkCancellation()
+            message = "The add-on accepted a catalog search."
+        }
+    }
+
     private func play(_ song: BitChordSource.Song) {
         guard let source, let manifest else { return }
         run {
-            let url = try await source.stream(song, manifest: manifest)
+            let url = try await source.stream(song, manifest: manifest, quality: quality)
             try Task.checkCancellation()
-            player.startSource(source, manifest: manifest, songs: songs, startingAt: song, url: url)
+            player.startSource(source, manifest: manifest, quality: quality, songs: songs, startingAt: song, url: url)
             dismiss()
         }
     }

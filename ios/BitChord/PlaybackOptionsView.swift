@@ -4,6 +4,8 @@ import SwiftUI
 struct PlaybackOptionsView: View {
     @ObservedObject var player: LocalPlayer
     @State private var customMinutes = 90
+    @AppStorage("animatedArtwork") private var animatedArtwork = true
+    @AppStorage("onlineAnimatedArtwork") private var onlineAnimatedArtwork = false
 
     var body: some View {
         Form {
@@ -61,6 +63,12 @@ struct PlaybackOptionsView: View {
                 Text("These limits apply to adaptive streams. The metered limit can lower the all-network limit.")
             }
 
+            Section("Artwork") {
+                Toggle("Animate cover artwork", isOn: $animatedArtwork)
+                Toggle("Load motion artwork from sources", isOn: $onlineAnimatedArtwork)
+                    .disabled(!animatedArtwork)
+            }
+
             if player.current != nil {
                 Section("Stats for nerds") {
                     if let details = player.audioDetails {
@@ -75,6 +83,14 @@ struct PlaybackOptionsView: View {
                         }
                     } else {
                         Text("Format details unavailable").foregroundStyle(.secondary)
+                    }
+                    let session = AVAudioSession.sharedInstance()
+                    let output = session.currentRoute.outputs.map(\.portName).joined(separator: ", ")
+                    if !output.isEmpty && player.isPlaying {
+                        LabeledContent("Output route", value: output)
+                        if session.sampleRate > 0 {
+                            LabeledContent("Output sample rate", value: "\((session.sampleRate / 1_000).formatted()) kHz")
+                        }
                     }
                 }
             }

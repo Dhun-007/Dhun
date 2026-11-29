@@ -11,7 +11,27 @@ struct BitChordSource: Sendable {
         struct Setting: Decodable {
             let key: String
             let `default`: Flag?
+            let options: [Option]?
+
+            struct Option: Decodable {
+                let value: Flag
+                let label: Flag?
+            }
         }
+
+        var qualities: [Quality] {
+            var seen = Set<String>()
+            return (settings?.first { $0.key == "quality" }?.options ?? []).compactMap { option in
+                let value = option.value.value
+                guard !value.isEmpty, seen.insert(value).inserted else { return nil }
+                return Quality(id: value, title: option.label?.value ?? value)
+            }
+        }
+    }
+
+    struct Quality: Identifiable, Equatable {
+        let id: String
+        let title: String
     }
 
     struct Flag: Decodable {
@@ -41,9 +61,15 @@ struct BitChordSource: Sendable {
         let artworkURL: String?
         let albumArtworkURL: String?
         let streamURL: String?
+        let canvasURL: String?
+        let motionArtworkURL: String?
 
         var artwork: URL? {
             [artworkURL, albumArtworkURL].compactMap { $0 }.compactMap(StreamQuality.audioURL).first
+        }
+
+        var canvas: URL? {
+            [canvasURL, motionArtworkURL].compactMap { $0 }.compactMap(StreamQuality.audioURL).first
         }
 
         var subtitle: String {
@@ -89,15 +115,15 @@ struct BitChordSource: Sendable {
         return manifest
     }
 
-    func search(_ term: String, manifest: Manifest) async throws -> [Song] {
-        let response: SearchResponse = try await fetch(endpoint("search", query: term, manifest: manifest))
+    func search(_ term: String, manifest: Manifest, quality: String? = nil) async throws -> [Song] {
+        let response: SearchResponse = try await fetch(endpoint("search", query: term, manifest: manifest, quality: quality))
         var seen: Set<String> = []
         return (response.tracks ?? []).filter {
             !$0.id.isEmpty && !$0.title.isEmpty && seen.insert($0.id).inserted
         }
     }
 
-    func stream(_ song: Song, manifest: Manifest) async throws -> URL {
+    func stream(_ song: Song, manifest: Manifest, quality: String? = nil) async throws -> URL {
         if let value = song.streamURL, let direct = StreamQuality.audioURL(value) {
             guard direct.pathExtension.lowercased() != "mpd" else { throw SourceError.unsupported }
             return direct
@@ -107,7 +133,7 @@ struct BitChordSource: Sendable {
               let escaped = song.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~:")))
         else { throw SourceError.unsupported }
         components.percentEncodedPath += "/" + escaped
-        components.queryItems = queryItems(for: manifest)
+        components.queryItems = queryItems(for: manifest, quality: quality)
         guard let url = components.url else { throw SourceError.unsupported }
         let stream: Stream = try await fetch(url)
         let formats = [stream.manifest, stream.mediaType, stream.format, stream.container, stream.mimeType]
@@ -119,16 +145,19 @@ struct BitChordSource: Sendable {
         return playable
     }
 
-    private func endpoint(_ path: String, query: String? = nil, manifest: Manifest? = nil) -> URL {
+    private func endpoint(_ path: String, query: String? = nil, manifest: Manifest? = nil, quality: String? = nil) -> URL {
         let url = baseURL.appendingPathComponent(path)
         guard let query, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-        components.queryItems = [URLQueryItem(name: "q", value: query)] + (manifest.flatMap(queryItems(for:)) ?? [])
+        components.queryItems = [URLQueryItem(name: "q", value: query)]
+            + (manifest.flatMap { queryItems(for: $0, quality: quality) } ?? [])
         return components.url ?? url
     }
 
-    private func queryItems(for manifest: Manifest) -> [URLQueryItem]? {
+    private func queryItems(for manifest: Manifest, quality: String?) -> [URLQueryItem]? {
+        let chosen = manifest.qualities.first { $0.id == quality }?.id
         let defaults = (manifest.settings ?? []).compactMap { setting -> URLQueryItem? in
-            guard !setting.key.isEmpty, setting.key != "q", let value = setting.default?.value else { return nil }
+            let value = setting.key == "quality" ? chosen ?? setting.default?.value : setting.default?.value
+            guard !setting.key.isEmpty, setting.key != "q", let value else { return nil }
             return URLQueryItem(name: setting.key, value: value)
         }
         return defaults.isEmpty ? nil : defaults

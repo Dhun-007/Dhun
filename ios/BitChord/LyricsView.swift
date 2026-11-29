@@ -12,6 +12,8 @@ struct LyricsView: View {
     @State private var clipTask: Task<Void, Never>?
     @State private var clip: URL?
     @State private var isCreatingClip = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("dimInactiveLyrics") private var dimInactiveLyrics = true
 
     var body: some View {
         VStack {
@@ -29,7 +31,9 @@ struct LyricsView: View {
                     }
                     .onChange(of: lyrics.activeLine(at: player.elapsed), initial: true) { _, line in
                         if let line {
-                            withAnimation(.easeInOut(duration: 0.25)) { scroll.scrollTo(line, anchor: .center) }
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.86)) {
+                                scroll.scrollTo(line, anchor: .center)
+                            }
                         }
                     }
                 }
@@ -47,6 +51,7 @@ struct LyricsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Lyrics options", systemImage: "ellipsis.circle") {
+                    Toggle("Dim inactive lyrics", isOn: $dimInactiveLyrics)
                     Button("Import lyrics file", systemImage: "square.and.arrow.down") { showImporter = true }
                         .disabled(player.current == nil)
                     Button("Find on LRCLIB", systemImage: "magnifyingglass", action: lookup)
@@ -154,10 +159,12 @@ struct LyricsView: View {
     private func lyric(_ line: SongLyrics.Line, active: Int?) -> some View {
         let highlighted = active == line.id
         var rendered = AttributedString()
-        for word in line.words {
+        for (index, word) in line.words.enumerated() {
             var piece = AttributedString(word.text)
             if highlighted, let start = word.start, start <= player.elapsed {
-                piece.foregroundColor = .pink
+                let next = line.words.dropFirst(index + 1).first?.start ?? start + 0.3
+                let progress = min(1, max(0, (player.elapsed - start) / max(0.12, next - start)))
+                piece.foregroundColor = Color.accentColor.opacity(reduceMotion ? 1 : 0.60 + 0.40 * progress)
             }
             rendered.append(piece)
         }
@@ -177,12 +184,14 @@ struct LyricsView: View {
                 }
                 Text(rendered)
                     .font(.title2.weight(highlighted ? .bold : .semibold))
-                    .foregroundStyle(highlighted || line.start == nil ? .primary : .secondary)
+                    .foregroundStyle(highlighted || line.start == nil || selecting || !dimInactiveLyrics ? .primary : .secondary)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .buttonStyle(.plain)
+        .scaleEffect(highlighted && !reduceMotion && !selecting ? 1.035 : 1, anchor: .leading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: highlighted)
         .accessibilityAddTraits(selectedLines.contains(line.id) ? .isSelected : [])
         .disabled(selecting ? line.text.isEmpty || (selectedLines.count >= 5 && !selectedLines.contains(line.id))
                             : line.start == nil)

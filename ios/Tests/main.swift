@@ -173,11 +173,11 @@ final class AddOnFixture: URLProtocol, @unchecked Sendable {
         let body: String
         switch components.percentEncodedPath {
         case "/music/manifest.json":
-            body = #"{"name":"Test catalog","resources":["search","stream"],"settings":[{"key":"quality","default":"high"}]}"#
+            body = #"{"name":"Test catalog","resources":["search","stream"],"settings":[{"key":"quality","default":"high","options":[{"value":"high"},{"value":"lossless","label":"Lossless"}]}]}"#
         case "/music/search" where query.contains(URLQueryItem(name: "q", value: "music & more"))
-            && query.contains(URLQueryItem(name: "quality", value: "high")):
-            body = #"{"tracks":[{"id":"track:1","title":"Test track","artist":"Test artist","albumArtworkURL":"https://covers.example/test.jpg"}]}"#
-        case "/music/stream/track:1" where query.contains(URLQueryItem(name: "quality", value: "high")):
+            && query.contains(URLQueryItem(name: "quality", value: "lossless")):
+            body = #"{"tracks":[{"id":"track:1","title":"Test track","artist":"Test artist","albumArtworkURL":"https://covers.example/test.jpg","canvasURL":"https://covers.example/loop.mp4"}]}"#
+        case "/music/stream/track:1" where query.contains(URLQueryItem(name: "quality", value: "lossless")):
             body = #"{"url":"https://media.example/track.m3u8","manifest":"hls","encrypted":false}"#
         default:
             client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
@@ -197,10 +197,12 @@ let fixtureSession = URLSession(configuration: fixtureConfig)
 defer { fixtureSession.invalidateAndCancel() }
 let source = BitChordSource("https://addon.example/music/manifest.json", transport: fixtureSession)!
 let sourceManifest = try await source.connect()
-let sourceSongs = try await source.search("music & more", manifest: sourceManifest)
-require(sourceSongs.count == 1 && sourceSongs.first?.artwork?.host == "covers.example",
+require(sourceManifest.qualities.map(\.id) == ["high", "lossless"], "Provider quality tiers were lost")
+let sourceSongs = try await source.search("music & more", manifest: sourceManifest, quality: "lossless")
+require(sourceSongs.count == 1 && sourceSongs.first?.artwork?.host == "covers.example"
+        && sourceSongs.first?.canvas?.lastPathComponent == "loop.mp4",
         "BitChord add-on search did not expose the provider's artwork")
-let sourceStream = try await source.stream(sourceSongs[0], manifest: sourceManifest)
+let sourceStream = try await source.stream(sourceSongs[0], manifest: sourceManifest, quality: "lossless")
 require(sourceStream.absoluteString == "https://media.example/track.m3u8",
         "BitChord add-on failed to resolve the requested stream")
 print("BitChord add-on manifest, search, artwork and stream protocol tests passed.")

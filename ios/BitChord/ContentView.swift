@@ -293,6 +293,14 @@ private struct NowPlayingView: View {
     @ObservedObject var library: MusicLibrary
     @State private var scrubPosition: Double?
     @State private var queueEditMode = EditMode.inactive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("animatedArtwork") private var animatedArtwork = true
+    @AppStorage("onlineAnimatedArtwork") private var onlineAnimatedArtwork = false
+    @State private var canvasTrack: Track?
+    @State private var showCanvasImport = false
+    @State private var isSavingCanvas = false
+    @State private var canvasRevision = UUID()
+    @State private var canvasError: String?
 
     var body: some View {
         ScrollView {
@@ -311,6 +319,13 @@ private struct NowPlayingView: View {
                         }
                     }
                     .frame(width: 230, height: 230)
+                    .overlay {
+                        if animatedArtwork, !reduceMotion,
+                           let motion = library.canvas(for: track) ?? (onlineAnimatedArtwork ? player.canvasURL : nil) {
+                            MotionArtwork(url: motion, playing: player.isPlaying)
+                                .id(canvasRevision)
+                        }
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 28))
                     .frame(maxWidth: .infinity)
                     .accessibilityHidden(true)
@@ -369,6 +384,24 @@ private struct NowPlayingView: View {
                         } label: {
                             Label("Lyrics", systemImage: "quote.bubble")
                         }
+                        Menu("Motion artwork", systemImage: "photo.on.rectangle.angled") {
+                            Button("Choose MP4 from Files", systemImage: "folder") {
+                                canvasTrack = track
+                                showCanvasImport = true
+                            }
+                            .disabled(isSavingCanvas)
+                            if library.canvas(for: track) != nil {
+                                Button("Remove motion artwork", role: .destructive) {
+                                    do {
+                                        try library.removeCanvas(for: track)
+                                        canvasRevision = UUID()
+                                    } catch { canvasError = error.localizedDescription }
+                                }
+                                .disabled(isSavingCanvas)
+                            }
+                        }
+                        if isSavingCanvas { ProgressView("Importing motion artwork…") }
+                        if let canvasError { Text(canvasError).font(.footnote).foregroundStyle(.secondary) }
                     }
                     NavigationLink {
                         PlaybackOptionsView(player: player)
@@ -388,6 +421,19 @@ private struct NowPlayingView: View {
             }
         }
         .navigationTitle("Now Playing")
+        .fileImporter(isPresented: $showCanvasImport, allowedContentTypes: [.mpeg4Movie]) { result in
+            guard let track = canvasTrack else { return }
+            canvasTrack = nil
+            canvasError = nil
+            isSavingCanvas = true
+            Task {
+                defer { isSavingCanvas = false }
+                do {
+                    try await library.saveCanvas(from: result.get(), for: track)
+                    canvasRevision = UUID()
+                } catch { canvasError = error.localizedDescription }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .background {
             LinearGradient(colors: [player.artworkColor.opacity(0.35), Color(uiColor: .systemBackground)],
@@ -395,7 +441,11 @@ private struct NowPlayingView: View {
                 .ignoresSafeArea()
                 .animation(.easeInOut(duration: 0.6), value: player.artworkColor)
         }
-        .onChange(of: player.current?.id) { _, _ in scrubPosition = nil }
+        .onChange(of: player.current?.id) { _, _ in
+            scrubPosition = nil
+            canvasError = nil
+            canvasRevision = UUID()
+        }
     }
 
     private func time(_ seconds: Double) -> String {
