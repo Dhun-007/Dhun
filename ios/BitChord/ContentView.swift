@@ -42,6 +42,7 @@ struct ContentView: View {
                         ToolbarItem(placement: .topBarLeading) {
                             NavigationLink {
                                 Form {
+                                    NavigationLink("Playback") { PlaybackOptionsView(player: player) }
                                     NavigationLink("Android backup") {
                                         AndroidBackupView(library: library, player: player)
                                     }
@@ -146,6 +147,10 @@ struct ContentView: View {
                             }
                         }
                     }
+                    .contextMenu {
+                        Button("Play next", systemImage: "text.insert") { player.enqueue(track, from: library, next: true) }
+                        Button("Add to queue", systemImage: "text.append") { player.enqueue(track, from: library, next: false) }
+                    }
                 }
             }
             .listStyle(.plain)
@@ -221,7 +226,7 @@ private struct NowPlayingView: View {
     @ObservedObject var player: LocalPlayer
     @ObservedObject var library: MusicLibrary
     @State private var scrubPosition: Double?
-    @State private var showQueue = false
+    @State private var queueEditMode = EditMode.inactive
 
     var body: some View {
         ScrollView {
@@ -283,31 +288,16 @@ private struct NowPlayingView: View {
                     } label: {
                         Label("Lyrics", systemImage: "quote.bubble")
                     }
-                    Stepper(value: Binding(
-                        get: { player.crossfadeSeconds },
-                        set: { player.setCrossfade($0) }
-                    ), in: 0...12) {
-                        Text(player.crossfadeSeconds == 0
-                             ? "Crossfade off" : "Crossfade: \(player.crossfadeSeconds) seconds")
+                    NavigationLink {
+                        PlaybackOptionsView(player: player)
+                    } label: {
+                        Label("Playback controls and stats", systemImage: "slider.horizontal.3")
                     }
-                    Toggle("Automix (beta)", isOn: Binding(
-                        get: { player.automixEnabled },
-                        set: { player.setAutomix($0) }
-                    ))
-                    DisclosureGroup("Queue", isExpanded: $showQueue) {
-                        ForEach(player.queue) { entry in
-                            Button { player.select(entry) } label: {
-                                HStack {
-                                    TrackLabel(track: entry)
-                                    Spacer()
-                                    if entry.id == track.id {
-                                        Image(systemName: "waveform").accessibilityLabel("Current track")
-                                    }
-                                }
-                                .padding(.vertical, 5)
-                            }
-                            .buttonStyle(.plain)
-                        }
+                    NavigationLink {
+                        UpcomingQueueView(player: player)
+                            .environment(\.editMode, $queueEditMode)
+                    } label: {
+                        Label("Up Next", systemImage: "list.bullet")
                     }
                 }
                 .padding(24)

@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import AVFoundation
 
 func require(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() {
@@ -75,3 +76,33 @@ let unchangedData = try Data(contentsOf: databaseURL)
 require(originalData == unchangedData, "MediaStore input was modified")
 
 print("Lyrics, beat analysis, YouTube URLs, room timing, and MediaStore tests passed.")
+
+require(PlaybackRules.adjacentIndex(from: 2, offset: 1, count: 3, wraps: true) == 0,
+        "Repeat-all did not wrap to the first song")
+require(PlaybackRules.adjacentIndex(from: 0, offset: 1, count: 1, wraps: true) == nil,
+        "A single-track queue tried to crossfade into itself")
+require(PlaybackRules.fadeGain(remaining: 15, fadeEnabled: true) == 0.5,
+        "Sleep timer did not reduce gain over 30 seconds")
+require(PlaybackRules.speed(.nan) == 1 && PlaybackRules.speed(8) == 2, "Playback speed bounds failed")
+require(PlaybackRules.nextSilence(after: 1.1, in: [1..<2, 5..<6]) == 2, "Silence lookup failed")
+require(PlaybackRules.nextSilence(after: 2, in: [1..<2, 5..<6]) == nil, "Silence lookup skipped audible music")
+
+let waveURL = FileManager.default.temporaryDirectory.appendingPathComponent("Dhun-\(UUID()).wav")
+defer { try? FileManager.default.removeItem(at: waveURL) }
+do {
+    let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 8_000,
+                                  AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16]
+    let wave = try AVAudioFile(forWriting: waveURL, settings: settings)
+    let pcm = AVAudioPCMBuffer(pcmFormat: wave.processingFormat, frameCapacity: 32_000)!
+    pcm.frameLength = pcm.frameCapacity
+    let samples = pcm.floatChannelData![0]
+    for frame in 0..<Int(pcm.frameLength) {
+        samples[frame] = (8_000..<24_000).contains(frame) ? 0 : 0.15
+    }
+    try wave.write(from: pcm)
+}
+let silence = SilenceAnalysis.ranges(in: waveURL)
+require(silence.count == 1 && silence.first?.contains(2) == true,
+        "Local PCM analysis did not find the silent section")
+require(silence.first?.contains(3.1) == false, "Local PCM analysis would skip audible music")
+print("Playback queue, speed, sleep fade, and silence tests passed.")
