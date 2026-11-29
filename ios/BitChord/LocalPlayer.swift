@@ -20,6 +20,7 @@ final class LocalPlayer: ObservableObject {
     @Published var errorMessage: String?
 
     let listenBrainz = ListenBrainz()
+    let lastFM = LastFM()
     private var listenStarted: Date?
     private var listenPosition: Double?
     private var listenedSeconds = 0.0
@@ -433,18 +434,22 @@ final class LocalPlayer: ObservableObject {
     }
 
     private func measureListen() {
-        guard listenBrainz.connected, !listenSubmitted, engine.timeControlStatus == .playing,
+        guard listenBrainz.connected || lastFM.connected, !listenSubmitted, engine.timeControlStatus == .playing,
               let current, duration > 0 else {
             listenPosition = nil
             return
         }
         let step = elapsed - (listenPosition ?? elapsed)
         listenPosition = elapsed
-        if listenStarted == nil { listenStarted = Date() }
+        if listenStarted == nil {
+            listenStarted = Date()
+            lastFM.nowPlaying(track: current, duration: duration)
+        }
         if step > 0, step <= 0.75 { listenedSeconds += step / Double(max(0.1, engine.rate)) }
         if let start = listenStarted, listenedSeconds >= min(duration / 2, 240) {
             listenSubmitted = true
             listenBrainz.submit(track: current, startedAt: start)
+            lastFM.scrobble(track: current, startedAt: start, duration: duration)
         }
     }
 

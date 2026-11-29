@@ -121,7 +121,8 @@ struct SpotifyAPI {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
-        switch (response as? HTTPURLResponse)?.statusCode {
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw APIError.unavailable }
+        switch status {
         case 200..<300: return data
         case 401: throw APIError.expired
         case 403 where playback, 404 where playback: throw APIError.noPlayer

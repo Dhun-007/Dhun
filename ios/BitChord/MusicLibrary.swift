@@ -77,7 +77,7 @@ final class MusicLibrary: ObservableObject {
             let album = await Self.text(.commonIdentifierAlbumName, from: metadata)
             let fallback = displayURL.deletingPathExtension().lastPathComponent
             let track = Track(id: id, fileName: fileName, title: title ?? fallback,
-                              artist: artist, album: album)
+                              artist: artist, album: album, titleFromMetadata: title != nil)
             try Task.checkCancellation()
             try save(tracks + [track])
         } catch {

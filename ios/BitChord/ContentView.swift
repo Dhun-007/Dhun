@@ -51,6 +51,9 @@ struct ContentView: View {
                                     NavigationLink("ListenBrainz") {
                                         ListenBrainzView(service: player.listenBrainz)
                                     }
+                                    NavigationLink("Last.fm") {
+                                        LastFMView(service: player.lastFM)
+                                    }
                                     NavigationLink("Spotify") {
                                         SpotifyView(stopLocalPlayer: player.stop)
                                     }
