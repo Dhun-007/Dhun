@@ -38,10 +38,11 @@ final class LocalPlayer: ObservableObject {
     private var listenPosition: Double?
     private var listenedSeconds = 0.0
     private var listenSubmitted = false
-    private var engine = AVPlayer()
+    private var engine = AVQueuePlayer()
+    private var preloaded: (track: Track, url: URL, item: AVPlayerItem)?
     private struct Crossfade {
         let track: Track
-        let player: AVPlayer
+        let player: AVQueuePlayer
         let startsAt: Double
         let duration: Double
         let rate: Float
@@ -55,6 +56,7 @@ final class LocalPlayer: ObservableObject {
     private var urls: [UUID: URL] = [:]
     private var timer: Any?
     private var playbackObserver: NSKeyValueObservation?
+    private var currentItemObserver: NSKeyValueObservation?
     private var itemObserver: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
     private var stallObserver: NSObjectProtocol?
@@ -89,6 +91,7 @@ final class LocalPlayer: ObservableObject {
     }
 
     private func observeEngine() {
+        engine.actionAtItemEnd = .pause
         timer = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600),
                                                queue: .main) { [weak self] _ in
             Task { @MainActor in
@@ -100,6 +103,9 @@ final class LocalPlayer: ObservableObject {
         }
         playbackObserver = engine.observe(\.timeControlStatus) { [weak self] _, _ in
             Task { @MainActor in self?.readPlaybackState() }
+        }
+        currentItemObserver = engine.observe(\.currentItem) { [weak self] _, _ in
+            Task { @MainActor in self?.adoptPreloadedItem() }
         }
     }
 
@@ -130,6 +136,7 @@ final class LocalPlayer: ObservableObject {
     }
 
     func remove(_ track: Track) {
+        adoptPreloadedItem()
         if current?.id == track.id { stop() }
         if crossfade?.track.id == track.id { cancelCrossfade() }
         queue.removeAll { $0.id == track.id }
@@ -154,7 +161,9 @@ final class LocalPlayer: ObservableObject {
         clearRateRecovery()
         engine.pause()
         clearItemObservers()
-        engine.replaceCurrentItem(with: nil)
+        preloaded = nil
+        engine.actionAtItemEnd = .pause
+        engine.removeAllItems()
         current = nil
         artwork = nil
         artworkColor = .pink
@@ -173,12 +182,14 @@ final class LocalPlayer: ObservableObject {
     }
 
     func next() {
+        adoptPreloadedItem()
         guard let track = adjacent(offset: 1) else { return }
         if crossfade?.track.id == track.id { finishCrossfade() }
         else { load(track) }
     }
 
     func previous() {
+        adoptPreloadedItem()
         if elapsed > 3 {
             seek(to: 0)
         } else if let track = adjacent(offset: -1) {
@@ -187,6 +198,7 @@ final class LocalPlayer: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        adoptPreloadedItem()
         guard current != nil, duration > 0, seconds.isFinite else { return }
         cancelCrossfade()
         clearRateRecovery()
@@ -208,6 +220,7 @@ final class LocalPlayer: ObservableObject {
     }
 
     func enqueue(_ track: Track, from library: MusicLibrary, next: Bool) {
+        adoptPreloadedItem()
         guard let currentQueueIndex else {
             start(track, in: library, context: [track])
             return
@@ -226,6 +239,7 @@ final class LocalPlayer: ObservableObject {
     }
 
     func setUpcoming(_ tracks: [Track]) {
+        adoptPreloadedItem()
         guard let index = currentQueueIndex else { return }
         let played = Array(queue.prefix(index + 1))
         var seen = Set(played.map(\.id))
@@ -235,6 +249,7 @@ final class LocalPlayer: ObservableObject {
 
     func setShuffle(_ enabled: Bool) {
         guard enabled != shuffleEnabled else { return }
+        adoptPreloadedItem()
         shuffleEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "shuffleEnabled")
         if enabled {
@@ -303,6 +318,7 @@ final class LocalPlayer: ObservableObject {
     }
 
     func sleepWhenTrackEnds() {
+        adoptPreloadedItem()
         guard current != nil else { return }
         cancelSleepTimer()
         sleepAfterTrack = true
@@ -337,8 +353,10 @@ final class LocalPlayer: ObservableObject {
     }
 
     private func refreshQueue() {
+        adoptPreloadedItem()
         cancelCrossfade()
         prepareMix()
+        updatePreload()
         updateRemoteCommands()
     }
 
@@ -348,6 +366,8 @@ final class LocalPlayer: ObservableObject {
         cancelCrossfade()
         crossfadeSeconds = value
         UserDefaults.standard.set(value, forKey: "crossfadeSeconds")
+        adoptPreloadedItem()
+        updatePreload()
     }
 
     func setAutomix(_ enabled: Bool) {
@@ -356,7 +376,9 @@ final class LocalPlayer: ObservableObject {
         clearRateRecovery()
         automixEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "automixEnabled")
+        adoptPreloadedItem()
         prepareMix()
+        updatePreload()
     }
 
     func attachLyrics(_ lyrics: SongLyrics, to track: Track) {
@@ -380,26 +402,30 @@ final class LocalPlayer: ObservableObject {
         }
     }
 
-    private func load(_ track: Track, promotedPlayer: AVPlayer? = nil, promotionRate: Float? = nil) {
-        guard let url = urls[track.id], FileManager.default.fileExists(atPath: url.path) else {
+    private func load(_ track: Track, promotedPlayer: AVQueuePlayer? = nil, promotionRate: Float? = nil,
+                      adoptedItem: (url: URL, item: AVPlayerItem)? = nil) {
+        guard let url = adoptedItem?.url ?? urls[track.id],
+              adoptedItem != nil || FileManager.default.fileExists(atPath: url.path) else {
             errorMessage = "The file for \(track.title) is missing. Import it again from Files."
             return
         }
 
         replay.flush()
         clearItemObservers()
+        clearPreload()
         clearRateRecovery()
         if promotedPlayer != nil { engine.pause() }
         cancelCrossfade()
         if let promotedPlayer {
             if let timer { engine.removeTimeObserver(timer) }
             playbackObserver = nil
+            currentItemObserver = nil
             engine.pause()
-            engine.replaceCurrentItem(with: nil)
+            engine.removeAllItems()
             engine = promotedPlayer
             observeEngine()
         }
-        let item = promotedPlayer?.currentItem ?? AVPlayerItem(url: url)
+        let item = adoptedItem?.item ?? promotedPlayer?.currentItem ?? AVPlayerItem(url: url)
         current = track
         listenStarted = nil
         listenPosition = nil
@@ -410,9 +436,12 @@ final class LocalPlayer: ObservableObject {
         audioDetails = nil
         duration = 0
         elapsed = 0
-        if promotedPlayer == nil {
+        skippingSilence = false
+        if promotedPlayer == nil && adoptedItem == nil {
             item.audioTimePitchAlgorithm = .spectral
-            engine.replaceCurrentItem(with: item)
+            engine.pause()
+            engine.removeAllItems()
+            engine.insert(item, after: nil)
         }
         engine.volume = sleepGain
         engine.defaultRate = playbackSpeed
@@ -435,7 +464,10 @@ final class LocalPlayer: ObservableObject {
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
                                                               object: item, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.engine.currentItem.map(ObjectIdentifier.init) == itemID else { return }
+                guard let self else { return }
+                self.adoptPreloadedItem()
+                guard self.engine.currentItem.map(ObjectIdentifier.init) == itemID,
+                      self.preloaded == nil else { return }
                 if self.sleepAfterTrack {
                     self.pause()
                     self.cancelSleepTimer()
@@ -461,8 +493,9 @@ final class LocalPlayer: ObservableObject {
             }
         }
         updateRemoteCommands()
-        play()
+        if adoptedItem == nil { play() } else { readPlaybackState() }
         prepareMix()
+        updatePreload()
         prepareSilence()
         audioDetailsTask = Task { [weak self] in
             let details = await AudioDetails.read(url, asset: item.asset)
@@ -481,6 +514,37 @@ final class LocalPlayer: ObservableObject {
                   !Task.isCancelled else { return }
             self?.lyrics = lyrics
         }
+    }
+
+    private func clearPreload() {
+        engine.actionAtItemEnd = .pause
+        if let preloaded, engine.currentItem !== preloaded.item, engine.items().contains(preloaded.item) {
+            engine.remove(preloaded.item)
+        }
+        preloaded = nil
+    }
+
+    private func updatePreload() {
+        if !automixEnabled, crossfadeSeconds == 0, !sleepAfterTrack, repeatMode != .one,
+           let next = adjacent(offset: 1), let currentItem = engine.currentItem,
+           let url = urls[next.id], FileManager.default.fileExists(atPath: url.path) {
+            if preloaded?.track.id == next.id { return }
+            clearPreload()
+            let item = AVPlayerItem(url: url)
+            item.audioTimePitchAlgorithm = .spectral
+            guard engine.canInsert(item, after: currentItem) else { return }
+            engine.insert(item, after: currentItem)
+            preloaded = (next, url, item)
+            engine.actionAtItemEnd = .advance
+        } else {
+            clearPreload()
+        }
+    }
+
+    private func adoptPreloadedItem() {
+        guard let preloaded, engine.currentItem === preloaded.item else { return }
+        self.preloaded = nil
+        load(preloaded.track, adoptedItem: (preloaded.url, preloaded.item))
     }
 
     private func clearItemObservers() {
@@ -550,7 +614,8 @@ final class LocalPlayer: ObservableObject {
             let startsAt = max(self.elapsed, self.duration - overlap)
             let incomingItem = AVPlayerItem(asset: asset)
             incomingItem.audioTimePitchAlgorithm = .spectral
-            let incoming = AVPlayer(playerItem: incomingItem)
+            let incoming = AVQueuePlayer(items: [incomingItem])
+            incoming.actionAtItemEnd = .pause
             incoming.volume = 0
             incoming.defaultRate = self.playbackSpeed
             if let smart, smart.next == track.id {
@@ -670,6 +735,7 @@ final class LocalPlayer: ObservableObject {
     }
 
     private func readPosition() {
+        adoptPreloadedItem()
         guard let item = engine.currentItem else { return }
         let oldDuration = duration
         let time = engine.currentTime().seconds
