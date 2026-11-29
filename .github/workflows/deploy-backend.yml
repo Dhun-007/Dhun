@@ -24,6 +24,7 @@ jobs:
 
   deploy:
     needs: test
+    if: vars.ENABLE_BACKEND_DEPLOY == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Deploy to the Oracle VM

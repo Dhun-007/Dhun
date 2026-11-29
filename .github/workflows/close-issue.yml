@@ -10,6 +10,7 @@ permissions:
 jobs:
   close:
     if: >-
+      vars.ENABLE_UPSTREAM_ISSUE_COMMANDS == 'true' &&
       !github.event.issue.pull_request &&
       startsWith(github.event.comment.body, '/close') &&
       contains(fromJSON('["kushagrasinghx", "Galaxyyss"]'), github.event.comment.user.login)

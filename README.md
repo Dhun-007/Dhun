@@ -9,6 +9,8 @@
 
 ### Aesthetic YouTube Music Client
 
+[Build BitChord for iPhone and iPad](ios/README.md) · [Dhun iOS build status](https://github.com/Dhun-007/Dhun/actions/workflows/ios.yml)
+
 <br/>
 
 [![Latest release](https://img.shields.io/github/v/release/kushagrasinghx/BitChord?style=for-the-badge&labelColor=0d1117)](https://github.com/kushagrasinghx/BitChord/releases)

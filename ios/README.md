@@ -15,7 +15,9 @@ xcodebuild -project ios/BitChord.xcodeproj -scheme BitChord -configuration Debug
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-The [iOS GitHub Actions workflow](https://github.com/hgurjar-creater/BitChord/actions/workflows/ios.yml?query=branch%3Aios-port) tests lyrics, beat analysis, YouTube links, room timing, and Android database import, then installs and starts the app on an iPhone simulator. The device job compiles the app for arm64 and publishes `BitChord-unsigned.ipa`. The IPA needs Apple signing before installation. On Windows, AltStore Classic can sign and sideload using your own Apple Account. [AltStore Classic setup for Windows](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows)
+The [iOS GitHub Actions workflow](https://github.com/Dhun-007/Dhun/actions/workflows/ios.yml) tests lyrics, beat analysis, YouTube links, room timing, and Android database import, then installs and starts the app on an iPhone simulator. The device job compiles the app for arm64 and publishes `BitChord-unsigned.ipa`. The IPA needs Apple signing before installation. On Windows, AltStore Classic can sign and sideload using your own Apple Account. [AltStore Classic setup for Windows](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows)
+
+The iOS workflow runs without repository secrets. The inherited Android release signing, production backend deployment, and contributor automation require repository-specific setup. Dhun keeps them opt-in through `ENABLE_ANDROID_RELEASE`, `ENABLE_BACKEND_DEPLOY`, and `ENABLE_CONTRIBUTOR_AUTOMATION` Actions variables. Review the upstream issue-command allowlist before enabling `ENABLE_UPSTREAM_ISSUE_COMMANDS`.
 
 ## Try the current features
 

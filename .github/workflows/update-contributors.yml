@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   update-contributors:
+    if: vars.ENABLE_CONTRIBUTOR_AUTOMATION == 'true'
     runs-on: ubuntu-latest
 
     steps:

@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   draw:
+    if: vars.ENABLE_CONTRIBUTOR_AUTOMATION == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
