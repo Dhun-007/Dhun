@@ -15,7 +15,7 @@ xcodebuild -project ios/BitChord.xcodeproj -scheme BitChord -configuration Debug
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-The [iOS GitHub Actions workflow](https://github.com/hgurjar-creater/BitChord/actions/workflows/ios.yml?query=branch%3Aios-port) tests the lyrics parser, beat analysis, and YouTube link handling, then installs and starts the app on an iPhone simulator. The device job compiles the app for arm64 and publishes `BitChord-unsigned.ipa`. The IPA needs Apple signing before installation. On Windows, AltStore Classic can sign and sideload using your own Apple Account. [AltStore Classic setup for Windows](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows)
+The [iOS GitHub Actions workflow](https://github.com/hgurjar-creater/BitChord/actions/workflows/ios.yml?query=branch%3Aios-port) tests lyrics, beat analysis, YouTube links, room timing, and Android database import, then installs and starts the app on an iPhone simulator. The device job compiles the app for arm64 and publishes `BitChord-unsigned.ipa`. The IPA needs Apple signing before installation. On Windows, AltStore Classic can sign and sideload using your own Apple Account. [AltStore Classic setup for Windows](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows)
 
 ## Try the current features
 
@@ -23,8 +23,12 @@ The [iOS GitHub Actions workflow](https://github.com/hgurjar-creater/BitChord/ac
 - In **Now Playing**, set a crossfade from 0 to 12 seconds. Automix uses beat estimates from both files to match closely related tempos. When a beat grid is uncertain, it falls back to the crossfade setting.
 - In **Now Playing → Lyrics**, import an `.lrc` file or request a match from LRCLIB. Embedded lyrics are read where supported by the audio file, and enhanced LRC word timing is displayed when available. A saved lyrics match remains available offline.
 - In **Library → Library settings**, import a BitChord for Android JSON export to view its listening archive and apply the exported crossfade setting. The Android export contains settings and listening data. Move the actual audio files separately through Files.
+- **Android store files** also accepts the Android app's original `bitchord_local_playlists.xml`, `bitchord_settings.xml`, local playlist JSON arrays, and `listening/YYYY-MM.json` files. Playlist links open through YouTube. A standalone Android MediaStore SQLite database with a `files` table can populate the searchable media archive. Copy or export a checkpointed database file that contains the data you want. MediaStore supplies metadata, and audio still comes through **Import audio**.
 - In **Library → Library settings → ListenBrainz**, connect with your ListenBrainz token to scrobble qualifying local listens. The token is stored in Keychain.
+- In **Library → Library settings → Last.fm**, enter your own Last.fm API key and shared secret, authorize in the browser, return to BitChord, and tap **Finish connecting**. The app keeps the credentials and session in Keychain and scrobbles qualifying local tracks with embedded title and artist metadata.
 - In **YouTube**, accept the terms and paste a video link. Links work without a developer key. Some videos restrict embedding. The player sheet includes a **Watch on YouTube** link for those videos.
+- **Discover music** shows regional trending videos and genre results when the Data API is configured. Open the YouTube Music link there for your first-party personalized feed.
+- **Listen Together** connects to the BitChord room service. Use the same HTTPS server as the person sharing the room code. Open the room and tap **Follow room playback** to watch the visible, synchronized YouTube player. Each device follows after an explicit tap, and individual videos must permit embedding.
 
 ## Configure Google services
 
@@ -38,9 +42,20 @@ GOOGLE_OAUTH_CALLBACK_SCHEME = com.googleusercontent.apps.123-example
 
 The Google client ID and restricted API key are included in a configured build. BitChord requests read-only playlist access and uses the iOS system browser for sign-in. Search uses the public YouTube video catalog, and playback uses YouTube's foreground player. Private videos may require opening the link in YouTube and signing in there.
 
-## Android features still pending
+## Configure Spotify
 
-The iOS version has no YouTube Music recommendation feed, YouTube audio-only or offline playback, Spotify, Discord, Last.fm, Listen Together, or raw Android database import. Automix uses an iOS beat detector and does not include the Android vocal model. Physical-device playback, Lock Screen controls, personal signing, and live Google and ListenBrainz account flows need verification using a device and configured accounts.
+Create or use an iOS Spotify developer application and set `SPOTIFY_CLIENT_ID` in `ios/Config.local.xcconfig`. Configure the application's iOS bundle identifier and add allowed test accounts where required.
+
+- If your iOS application registration supports a custom callback, register `bitchord-spotify://callback`.
+- For HTTPS callbacks, set `SPOTIFY_REDIRECT_HOST` to a domain you control. Register `https://YOUR_HOST/spotify/callback`, enable the Associated Domains capability in Xcode for `applinks:YOUR_HOST`, and publish Apple's association file for that path and your signed application. This build uses the HTTPS browser callback on iOS 18 or later.
+
+Spotify playlists and Liked Songs load after authorization. Playback can open in Spotify or use Spotify Premium remote playback on an active device. [Spotify redirect URIs](https://developer.spotify.com/documentation/web-api/concepts/redirect_uri) · [Spotify iOS setup](https://developer.spotify.com/documentation/ios/getting-started)
+
+## Configure Discord Rich Presence
+
+The default build can share the current track through the iOS share sheet. Rich Presence uses the Discord Social SDK in an SDK-enabled build. Obtain access to an approved Social SDK application and download its native iOS package from Discord. Add the Discord framework for the platforms you build to the BitChord target, with embedding configured as directed by Discord. Add the package's header directory containing `discordpp.h` to **Header Search Paths** and set `DISCORD_APPLICATION_ID` in `ios/Config.local.xcconfig`. Enable public-client PKCE in that application and register `discord-APP_ID:/authorize/callback`. Once connected, the bridge publishes local-track title, artist, and timestamps. The stock CI workflow builds the share-sheet variant without the Discord SDK. [Discord mobile account linking](https://github.com/discord/discord-api-docs/blob/main/developers/discord-social-sdk/development-guides/account-linking-on-mobile.mdx)
+
+YouTube embeds run in the foreground. YouTube audio extraction, background playback, and offline downloads are outside the official integration. Automix uses an iOS beat detector. Physical-device testing and end-to-end provider account verification require signed hardware and configured accounts. [YouTube developer policies](https://developers.google.com/youtube/terms/developer-policies)
 
 ## Source
 

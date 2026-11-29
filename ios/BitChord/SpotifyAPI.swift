@@ -40,7 +40,16 @@ struct SpotifyAPI {
 
     let clientID = Bundle.main.object(forInfoDictionaryKey: "SpotifyClientID") as? String ?? ""
     let callbackScheme = "bitchord-spotify"
-    private var redirect: String { "\(callbackScheme)://callback" }
+    let callbackPath = "/spotify/callback"
+    var callbackHost: String? {
+        let value = Bundle.main.object(forInfoDictionaryKey: "SpotifyRedirectHost") as? String ?? ""
+        guard value.range(of: #"^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"#, options: .regularExpression) != nil
+        else { return nil }
+        return value.lowercased()
+    }
+    private var redirect: String {
+        callbackHost.map { "https://\($0)\(callbackPath)" } ?? "\(callbackScheme)://callback"
+    }
     var isConfigured: Bool { clientID.range(of: #"^[a-fA-F0-9]{32}$"#, options: .regularExpression) != nil }
 
     func begin() throws -> Attempt {
@@ -63,7 +72,7 @@ struct SpotifyAPI {
 
     func complete(_ callback: URL, attempt: Attempt) async throws -> String {
         guard let result = URLComponents(url: callback, resolvingAgainstBaseURL: false),
-              result.scheme == callbackScheme, result.host == "callback",
+              matchesCallback(result),
               result.queryItems?.first(where: { $0.name == "state" })?.value == attempt.state,
               let code = result.queryItems?.first(where: { $0.name == "code" })?.value, !code.isEmpty
         else { throw APIError.invalidCallback }
@@ -80,6 +89,14 @@ struct SpotifyAPI {
         struct Token: Decodable { let access_token: String }
         let data = try await send(request)
         return try JSONDecoder().decode(Token.self, from: data).access_token
+    }
+
+    private func matchesCallback(_ result: URLComponents) -> Bool {
+        if let callbackHost {
+            return result.scheme == "https" && result.host?.lowercased() == callbackHost
+                && result.path == callbackPath && result.port == nil && result.user == nil
+        }
+        return result.scheme == callbackScheme && result.host == "callback" && result.path.isEmpty
     }
 
     func playlists(token: String, offset: Int) async throws -> Page<Playlist> {

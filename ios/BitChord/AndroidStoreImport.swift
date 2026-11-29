@@ -24,16 +24,21 @@ struct AndroidStoreImport: Sendable {
     var month: AndroidBackup.Month?
     var crossfade: Int?
     var automix: Bool?
+    var mediaEntries: [AndroidMediaEntry]?
 
     static func read(_ url: URL) throws -> Self {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
+        let prefix = try file.read(upToCount: 16) ?? Data()
+        if prefix == Data("SQLite format 3\u{0}".utf8) {
+            return Self(mediaEntries: try AndroidMediaStore.read(url))
+        }
+        try file.seek(toOffset: 0)
         let max = 30 * 1024 * 1024
         let data = try file.read(upToCount: max + 1) ?? Data()
         guard data.count <= max else { throw ImportError.tooLarge }
-        if data.starts(with: Data("SQLite format 3\u{0}".utf8)) { throw ImportError.sqlite }
 
         if url.pathExtension.lowercased() == "xml" {
             guard let text = String(data: data, encoding: .utf8),
@@ -116,12 +121,11 @@ struct AndroidStoreImport: Sendable {
     }
 
     private enum ImportError: LocalizedError {
-        case tooLarge, sqlite, invalid
+        case tooLarge, invalid
 
         var errorDescription: String? {
             switch self {
             case .tooLarge: return "Choose a BitChord file under 30 MB."
-            case .sqlite: return "This BitChord Android version stores these records in XML and JSON. Choose its original store files."
             case .invalid: return "Choose a BitChord playlist store, playback preferences XML, or monthly listening JSON."
             }
         }
@@ -145,7 +149,12 @@ struct AndroidStoreView: View {
                 if busy { ProgressView("Reading…") }
                 if let message { Text(message).foregroundStyle(.secondary) }
             } footer: {
-                Text("Import BitChord’s original playlist or playback preferences XML, a playlist JSON array, or an individual listening month.")
+                Text("Import BitChord’s playlist, preferences or listening files, or browse an Android MediaStore audio database. Transfer audio files separately.")
+            }
+            if !library.androidMedia.isEmpty {
+                NavigationLink("Android media archive") {
+                    AndroidMediaArchive(entries: library.androidMedia)
+                }
             }
             if !library.androidPlaylists.isEmpty {
                 Section("Imported playlists") {
@@ -158,7 +167,10 @@ struct AndroidStoreView: View {
             }
         }
         .navigationTitle("Android store files")
-        .fileImporter(isPresented: $chooseFile, allowedContentTypes: [.xml, .json, UTType(filenameExtension: "db") ?? .data]) { result in
+        .fileImporter(isPresented: $chooseFile,
+                      allowedContentTypes: [.xml, .json, UTType(filenameExtension: "db"),
+                                            UTType(filenameExtension: "sqlite"),
+                                            UTType(filenameExtension: "sqlite3")].compactMap { $0 }) { result in
             busy = true
             message = nil
             Task {
@@ -177,6 +189,7 @@ struct AndroidStoreView: View {
                     if let month = data.month {
                         try library.saveAndroidHistory(library.androidHistory.filter { $0.id != month.id } + [month])
                     }
+                    if let media = data.mediaEntries { try library.saveAndroidMedia(media) }
                     if let crossfade = data.crossfade { player.setCrossfade(crossfade) }
                     if let automix = data.automix { player.setAutomix(automix) }
                     message = "Android data imported."
@@ -185,8 +198,29 @@ struct AndroidStoreView: View {
             }
             Button("Cancel", role: .cancel) { incoming = nil }
         } message: { _ in
-            Text("Matching playlist or listening records and the imported playback preferences are updated.")
+            Text("Importing updates matching playlist and listening records. A MediaStore import replaces the previous media archive.")
         }
+    }
+}
+
+private struct AndroidMediaArchive: View {
+    let entries: [AndroidMediaEntry]
+    @State private var query = ""
+
+    var body: some View {
+        List(query.isEmpty ? entries : entries.filter {
+            $0.title.localizedStandardContains(query) || $0.filename.localizedStandardContains(query)
+                || ($0.artist?.localizedStandardContains(query) ?? false)
+        }) { entry in
+            VStack(alignment: .leading) {
+                Text(entry.title)
+                let details = [entry.artist, entry.album].compactMap { $0 }.joined(separator: " · ")
+                if !details.isEmpty { Text(details).foregroundStyle(.secondary) }
+                Text(entry.filename).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Android media archive")
+        .searchable(text: $query, prompt: "Title, artist, or filename")
     }
 }
 

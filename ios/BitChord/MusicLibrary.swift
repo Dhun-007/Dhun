@@ -8,12 +8,14 @@ final class MusicLibrary: ObservableObject {
     @Published private(set) var loadError: String?
     @Published private(set) var androidHistory: [AndroidBackup.Month] = []
     @Published private(set) var androidPlaylists: [AndroidStoreImport.Playlist] = []
+    @Published private(set) var androidMedia: [AndroidMediaEntry] = []
 
     private let files = FileManager.default
     private var directory: URL?
     private var indexURL: URL? { directory?.appendingPathComponent("library.json") }
     private var androidHistoryURL: URL? { directory?.appendingPathComponent("android-history.json") }
     private var androidPlaylistsURL: URL? { directory?.appendingPathComponent("android-playlists.json") }
+    private var androidMediaURL: URL? { directory?.appendingPathComponent("android-media.json") }
 
     init() {
         do {
@@ -32,6 +34,10 @@ final class MusicLibrary: ObservableObject {
             if let androidPlaylistsURL, let data = try? Data(contentsOf: androidPlaylistsURL),
                let playlists = try? JSONDecoder().decode([AndroidStoreImport.Playlist].self, from: data) {
                 androidPlaylists = playlists
+            }
+            if let androidMediaURL, let data = try? Data(contentsOf: androidMediaURL),
+               let media = try? JSONDecoder().decode([AndroidMediaEntry].self, from: data) {
+                androidMedia = media
             }
         } catch {
             loadError = "The music library could not be opened. " + error.localizedDescription
@@ -55,6 +61,12 @@ final class MusicLibrary: ObservableObject {
         let updated = incoming + androidPlaylists.filter { !ids.contains($0.id) }
         try JSONEncoder().encode(updated).write(to: androidPlaylistsURL, options: .atomic)
         androidPlaylists = updated
+    }
+
+    func saveAndroidMedia(_ entries: [AndroidMediaEntry]) throws {
+        guard let androidMediaURL, loadError == nil else { throw LibraryError.unavailable }
+        try JSONEncoder().encode(entries).write(to: androidMediaURL, options: .atomic)
+        androidMedia = entries
     }
 
     func importTrack(from source: URL, originalName: String? = nil) async throws {

@@ -17,9 +17,9 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
-      - name: Test lyrics, beat analysis, and link parsing
+      - name: Test lyrics, beat analysis, links, room timing, and MediaStore import
         run: |
-          xcrun swiftc -o "$RUNNER_TEMP/bit-chord-tests" ios/BitChord/{Track,SongLyrics,BeatAnalysis,YouTubeAPI}.swift ios/Tests/main.swift
+          xcrun swiftc -o "$RUNNER_TEMP/bit-chord-tests" ios/BitChord/{Track,SongLyrics,BeatAnalysis,YouTubeAPI,RoomModels,AndroidMediaStore}.swift ios/Tests/main.swift
           "$RUNNER_TEMP/bit-chord-tests"
       - name: Build for iOS Simulator
         run: >

@@ -77,6 +77,8 @@
     <string>$(GOOGLE_OAUTH_CALLBACK_SCHEME)</string>
     <key>SpotifyClientID</key>
     <string>$(SPOTIFY_CLIENT_ID)</string>
+    <key>SpotifyRedirectHost</key>
+    <string>$(SPOTIFY_REDIRECT_HOST)</string>
     <key>DiscordApplicationID</key>
     <string>$(DISCORD_APPLICATION_ID)</string>
 </dict>

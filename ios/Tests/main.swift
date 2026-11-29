@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 func require(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() {
@@ -41,4 +42,36 @@ require(YouTubeVideo.id(from: "https://youtu.be/\(id)") == id, "Valid short link
 require(YouTubeVideo.id(from: "https://youtu.be.example.org/\(id)") == nil,
         "An unrelated domain was treated as YouTube")
 
-print("Lyrics, beat analysis, and YouTube URL tests passed.")
+let roomJSON = """
+{"type":"state","playback":{"seq":10,"track":{"videoId":"\(id)","title":"Room track","artist":"Artist","durationMs":40000},"isPlaying":true,"positionMs":37000,"anchorMs":2000},"serverMs":1200}
+"""
+let frame = try JSONDecoder().decode(RoomFrame.self, from: Data(roomJSON.utf8))
+require(frame.playback?.position(at: 1500) == 37, "A future room anchor advanced early")
+require(frame.playback?.position(at: 3000) == 38, "The room position did not advance")
+require(frame.playback?.position(at: 9000) == 40, "The room position exceeded the track duration")
+require(frame.playback?.track?.video?.id == id, "The room video did not decode")
+let control = RoomControl(action: "setTrack", positionMs: 0,
+                          track: frame.playback?.track, isPlaying: false)
+let encodedControl = try JSONSerialization.jsonObject(with: JSONEncoder().encode(control)) as? [String: Any]
+require(encodedControl?["type"] as? String == "control", "Missing room control frame type")
+
+let databaseURL = FileManager.default.temporaryDirectory.appendingPathComponent("BitChord-\(UUID()).db")
+defer { try? FileManager.default.removeItem(at: databaseURL) }
+var fixture: OpaquePointer?
+require(sqlite3_open(databaseURL.path, &fixture) == SQLITE_OK, "Could not create MediaStore fixture")
+let fixtureSQL = """
+CREATE TABLE files(_id INTEGER PRIMARY KEY, _data TEXT, title TEXT, artist TEXT, album TEXT, media_type INTEGER);
+INSERT INTO files VALUES(1, '/storage/Music/Test.mp3', 'Test', 'Artist', 'Album', 2);
+INSERT INTO files VALUES(2, '/storage/Music/Unknown.mp3', NULL, '<unknown>', NULL, 2);
+INSERT INTO files VALUES(3, '/storage/DCIM/Picture.jpg', 'Photo', NULL, NULL, 1);
+"""
+require(sqlite3_exec(fixture, fixtureSQL, nil, nil, nil) == SQLITE_OK, "Could not populate MediaStore fixture")
+require(sqlite3_close(fixture) == SQLITE_OK, "Could not close MediaStore fixture")
+let originalData = try Data(contentsOf: databaseURL)
+let archive = try AndroidMediaStore.read(databaseURL)
+require(archive.count == 2 && archive.first?.filename == "Test.mp3", "MediaStore import did not select audio rows")
+require(archive.last?.title == "Unknown.mp3" && archive.last?.artist == nil, "MediaStore metadata fallback failed")
+let unchangedData = try Data(contentsOf: databaseURL)
+require(originalData == unchangedData, "MediaStore input was modified")
+
+print("Lyrics, beat analysis, YouTube URLs, room timing, and MediaStore tests passed.")

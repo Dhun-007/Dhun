@@ -61,8 +61,20 @@ struct SpotifyView: View {
         Task {
             do {
                 let attempt = try api.begin()
-                let callback = try await browser.authenticate(using: attempt.url, callbackURLScheme: api.callbackScheme,
+                let callback: URL
+                if let host = api.callbackHost {
+                    guard #available(iOS 18.0, *) else {
+                        working = false
+                        status = "This Spotify callback configuration requires iOS 18 or later."
+                        return
+                    }
+                    callback = try await browser.authenticate(using: attempt.url,
+                                                              callback: .https(host: host, path: api.callbackPath),
+                                                              preferredBrowserSession: .ephemeral)
+                } else {
+                    callback = try await browser.authenticate(using: attempt.url, callbackURLScheme: api.callbackScheme,
                                                                preferredBrowserSession: .ephemeral)
+                }
                 let session = try await api.complete(callback, attempt: attempt)
                 token = session
                 await load(token: session, offset: 0)

@@ -14,8 +14,15 @@ struct YouTubeDiscoverView: View {
 
     var body: some View {
         List {
-            Picker("Music", selection: $selection) {
-                ForEach(categories, id: \.self) { category in Text(category) }
+            Section {
+                Link("Open YouTube Music recommendations", destination: URL(string: "https://music.youtube.com/")!)
+            } footer: {
+                Text("Your personalized feed uses your signed-in YouTube Music account.")
+            }
+            if api.isConfigured {
+                Picker("Music", selection: $selection) {
+                    ForEach(categories, id: \.self) { category in Text(category) }
+                }
             }
             if isLoading { ProgressView("Loading music…") }
             if let status {
@@ -36,6 +43,7 @@ struct YouTubeDiscoverView: View {
         }
         .navigationTitle("Discover music")
         .task(id: "\(selection):\(reload)") {
+            guard api.isConfigured else { return }
             isLoading = true
             status = nil
             videos = []
