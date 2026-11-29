@@ -6,6 +6,10 @@ final class ListenBrainz: ObservableObject {
     @Published private(set) var connected: Bool
     @Published private(set) var status: String?
     private var token: String?
+    private lazy var outbox = ScrobbleOutbox(name: "listenbrainz", submit: { [weak self] entry in
+        guard let self else { return .reconnect }
+        return await self.deliver(entry)
+    }, report: { [weak self] in self?.status = $0 })
 
     init() {
         var query = Self.credential
@@ -41,6 +45,7 @@ final class ListenBrainz: ObservableObject {
         token = value
         connected = true
         status = nil
+        retryPending()
     }
 
     func disconnect() throws {
@@ -49,33 +54,46 @@ final class ListenBrainz: ObservableObject {
         token = nil
         connected = false
         status = nil
+        outbox.setOwner(nil)
+    }
+
+    func retryPending() {
+        guard let token else { return }
+        outbox.setOwner(ScrobbleOutbox.identity(token))
     }
 
     func submit(track: Track, startedAt: Date) {
-        guard let token, let artist = track.artist, !artist.isEmpty else { return }
+        guard token != nil, let artist = track.artist, !artist.isEmpty else { return }
+        outbox.enqueue(PendingScrobble(title: track.title, artist: artist, album: track.album,
+                                      startedAt: startedAt, duration: nil))
+    }
 
-        Task {
-            do {
-                var metadata = ["track_name": track.title, "artist_name": artist]
-                if let album = track.album { metadata["release_name"] = album }
-                let body: [String: Any] = [
-                    "listen_type": "single",
-                    "payload": [[
-                        "listened_at": Int(startedAt.timeIntervalSince1970),
-                        "track_metadata": metadata
-                    ]]
-                ]
-                var request = authorized(path: "submit-listens", token: token)
-                request.httpMethod = "POST"
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.httpBody = try JSONSerialization.data(withJSONObject: body)
-                let (_, response) = try await send(request)
-                guard self.token == token else { return }
-                status = (200..<300).contains(response.statusCode) ? "Last listen submitted."
-                    : "ListenBrainz could not accept the latest listen."
-            } catch {
-                if self.token == token { status = "The latest listen could not be submitted." }
+    private func deliver(_ entry: PendingScrobble) async -> ScrobbleOutbox.Result {
+        guard let token else { return .reconnect }
+        do {
+            var metadata = ["track_name": entry.title, "artist_name": entry.artist]
+            if let album = entry.album { metadata["release_name"] = album }
+            let body: [String: Any] = [
+                // Import accepts listens which were queued while offline.
+                "listen_type": entry.attempts == 0 ? "single" : "import",
+                "payload": [[
+                    "listened_at": Int(entry.startedAt.timeIntervalSince1970),
+                    "track_metadata": metadata
+                ]]
+            ]
+            var request = authorized(path: "submit-listens", token: token)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (_, response) = try await send(request)
+            switch response.statusCode {
+            case 200..<300: return .done("Last listen submitted.")
+            case 401, 403: return .reconnect
+            case 408, 429, 500..<600: return .retry
+            default: return .discard("ListenBrainz rejected this listen.")
             }
+        } catch {
+            return .retry
         }
     }
 

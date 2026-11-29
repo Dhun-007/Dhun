@@ -1,4 +1,6 @@
 import AVFoundation
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import ImageIO
 import MediaPlayer
 import SwiftUI
@@ -14,6 +16,7 @@ final class LocalPlayer: ObservableObject {
     @Published private(set) var canAdvance = false
     @Published private(set) var canGoBack = false
     @Published private(set) var artwork: UIImage?
+    @Published private(set) var artworkColor = Color.pink
     @Published private(set) var crossfadeSeconds: Int
     @Published private(set) var automixEnabled: Bool
     @Published private(set) var lyrics: SongLyrics?
@@ -30,6 +33,7 @@ final class LocalPlayer: ObservableObject {
     let listenBrainz = ListenBrainz()
     let lastFM = LastFM()
     let discordPresence = DiscordPresence()
+    let replay = ListeningReplay()
     private var listenStarted: Date?
     private var listenPosition: Double?
     private var listenedSeconds = 0.0
@@ -76,6 +80,12 @@ final class LocalPlayer: ObservableObject {
         observeEngine()
         configureRemoteCommands()
         updateRemoteCommands()
+        retryScrobbles()
+    }
+
+    func retryScrobbles() {
+        lastFM.retryPending()
+        listenBrainz.retryPending()
     }
 
     private func observeEngine() {
@@ -132,9 +142,11 @@ final class LocalPlayer: ObservableObject {
         engine.pause()
         crossfade?.player.pause()
         readPlaybackState()
+        replay.flush()
     }
 
     func stop() {
+        replay.flush()
         cancelSleepTimer()
         cancelCrossfade()
         beatTask?.cancel()
@@ -145,6 +157,7 @@ final class LocalPlayer: ObservableObject {
         engine.replaceCurrentItem(with: nil)
         current = nil
         artwork = nil
+        artworkColor = .pink
         lyrics = nil
         audioDetails = nil
         elapsed = 0
@@ -373,6 +386,7 @@ final class LocalPlayer: ObservableObject {
             return
         }
 
+        replay.flush()
         clearItemObservers()
         clearRateRecovery()
         if promotedPlayer != nil { engine.pause() }
@@ -459,6 +473,7 @@ final class LocalPlayer: ObservableObject {
             guard let image = await Self.loadArtwork(for: item.asset),
                   !Task.isCancelled, let self else { return }
             self.artwork = image
+            self.artworkColor = Self.color(from: image)
             self.publishNowPlaying()
         }
         lyricsTask = Task { [weak self] in
@@ -672,7 +687,7 @@ final class LocalPlayer: ObservableObject {
     }
 
     private func measureListen() {
-        guard listenBrainz.connected || lastFM.connected, !listenSubmitted, engine.timeControlStatus == .playing,
+        guard engine.timeControlStatus == .playing,
               let current, duration > 0 else {
             listenPosition = nil
             return
@@ -683,8 +698,15 @@ final class LocalPlayer: ObservableObject {
             listenStarted = Date()
             lastFM.nowPlaying(track: current, duration: duration)
         }
-        if step > 0, step <= 0.75 { listenedSeconds += step / Double(max(0.1, engine.rate)) }
-        if let start = listenStarted, listenedSeconds >= min(duration / 2, 240) {
+        let validStep = step > 0 && step <= 0.75
+        let seconds = validStep ? step / Double(max(0.5, engine.rate)) : 0
+        listenedSeconds += seconds
+        let qualifying = !listenSubmitted && listenedSeconds >= min(duration / 2, 240)
+        if seconds > 0 || qualifying {
+            replay.add(track: current, played: seconds, content: validStep ? step : 0,
+                       at: elapsed, countedPlay: qualifying)
+        }
+        if qualifying, let start = listenStarted {
             listenSubmitted = true
             listenBrainz.submit(track: current, startedAt: start)
             lastFM.scrobble(track: current, startedAt: start, duration: duration)
@@ -724,6 +746,22 @@ final class LocalPlayer: ObservableObject {
                   kCGImageSourceThumbnailMaxPixelSize as String: 720
               ] as CFDictionary) else { return nil }
         return UIImage(cgImage: thumbnail)
+    }
+
+    private static let colorContext = CIContext(options: [.cacheIntermediates: false])
+
+    private static func color(from artwork: UIImage) -> Color {
+        guard let cover = artwork.cgImage else { return .pink }
+        let image = CIImage(cgImage: cover)
+        let filter = CIFilter.areaAverage()
+        filter.inputImage = image
+        filter.extent = image.extent
+        guard let output = filter.outputImage else { return .pink }
+        var rgba = [UInt8](repeating: 0, count: 4)
+        colorContext.render(output, toBitmap: &rgba, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                            format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        guard rgba[3] > 0 else { return .pink }
+        return Color(red: Double(rgba[0]) / 255, green: Double(rgba[1]) / 255, blue: Double(rgba[2]) / 255)
     }
 
     private func updateRemoteCommands() {

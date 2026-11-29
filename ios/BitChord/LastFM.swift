@@ -27,6 +27,10 @@ final class LastFM: ObservableObject {
     @Published private(set) var status: String?
     private var account: Account?
     var connected: Bool { account != nil }
+    private lazy var outbox = ScrobbleOutbox(name: "lastfm", submit: { [weak self] entry in
+        guard let self else { return .reconnect }
+        return await self.deliver(entry)
+    }, report: { [weak self] in self?.status = $0 })
 
     init() {
         var query = Self.keychain
@@ -72,6 +76,7 @@ final class LastFM: ObservableObject {
         account = updated
         username = updated.username
         status = nil
+        retryPending()
     }
 
     func disconnect() throws {
@@ -80,47 +85,63 @@ final class LastFM: ObservableObject {
         account = nil
         username = nil
         status = nil
+        outbox.setOwner(nil)
+    }
+
+    func retryPending() {
+        guard let account else { return }
+        let owner = ScrobbleOutbox.identity(account.apiKey + ":" + account.username.lowercased())
+        outbox.setOwner(owner)
     }
 
     func scrobble(track: Track, startedAt: Date, duration: Double) {
-        send(track: track, startedAt: startedAt, duration: duration)
+        guard account != nil, track.titleFromMetadata == true,
+              let artist = track.artist, !artist.isEmpty, duration.isFinite, duration > 30 else { return }
+        outbox.enqueue(PendingScrobble(title: track.title, artist: artist, album: track.album,
+                                      startedAt: startedAt, duration: duration))
     }
 
     func nowPlaying(track: Track, duration: Double) {
-        send(track: track, startedAt: nil, duration: duration)
-    }
-
-    private func send(track: Track, startedAt: Date?, duration: Double) {
         guard let account, track.titleFromMetadata == true,
-              let artist = track.artist, !artist.isEmpty, duration > 30 else { return }
-        var parameters = ["sk": account.session, "artist": artist, "track": track.title,
-                          "duration": String(Int(min(duration, 86400)))]
-        if let album = track.album { parameters["album"] = album }
-        if let startedAt { parameters["timestamp"] = String(Int(startedAt.timeIntervalSince1970)) }
+              let artist = track.artist, !artist.isEmpty, duration.isFinite, duration > 30 else { return }
+        let request = parameters(sk: account.session, title: track.title, artist: artist, album: track.album, duration: duration)
         Task {
-            do {
-                let data = try await call(startedAt == nil ? "track.updateNowPlaying" : "track.scrobble",
-                                          apiKey: account.apiKey, secret: account.secret,
-                                          parameters: parameters)
-                guard self.account?.session == account.session else { return }
-                if startedAt != nil {
-                    struct Submission: Decodable {
-                        struct Scrobbles: Decodable {
-                            struct Counts: Decodable { let accepted: Int }
-                            let counts: Counts
-                            enum CodingKeys: String, CodingKey { case counts = "@attr" }
-                        }
-                        let scrobbles: Scrobbles
-                    }
-                    let accepted = try JSONDecoder().decode(Submission.self, from: data).scrobbles.counts.accepted
-                    status = accepted == 1 ? "Last scrobble accepted." : "Last.fm ignored this scrobble."
-                }
-            } catch {
-                if startedAt != nil, self.account?.session == account.session { status = error.localizedDescription }
-            }
+            _ = try? await call("track.updateNowPlaying", apiKey: account.apiKey, secret: account.secret,
+                                parameters: request)
         }
     }
 
+    private func deliver(_ entry: PendingScrobble) async -> ScrobbleOutbox.Result {
+        guard let account, let duration = entry.duration else { return .reconnect }
+        var values = parameters(sk: account.session, title: entry.title, artist: entry.artist,
+                                album: entry.album, duration: duration)
+        values["timestamp"] = String(Int(entry.startedAt.timeIntervalSince1970))
+        do {
+            let data = try await call("track.scrobble", apiKey: account.apiKey, secret: account.secret, parameters: values)
+            struct Submission: Decodable {
+                struct Scrobbles: Decodable {
+                    struct Counts: Decodable { let accepted: Int }
+                    let counts: Counts
+                    enum CodingKeys: String, CodingKey { case counts = "@attr" }
+                }
+                let scrobbles: Scrobbles
+            }
+            let accepted = try JSONDecoder().decode(Submission.self, from: data).scrobbles.counts.accepted
+            return accepted == 1 ? .done("Last scrobble accepted.") : .discard("Last.fm ignored this scrobble.")
+        } catch ServiceError.session {
+            return .reconnect
+        } catch ServiceError.rejected {
+            return .discard("Last.fm rejected this scrobble.")
+        } catch {
+            return .retry
+        }
+    }
+
+    private func parameters(sk: String, title: String, artist: String, album: String?, duration: Double) -> [String: String] {
+        var values = ["sk": sk, "artist": artist, "track": title, "duration": String(Int(min(duration, 86400)))]
+        if let album { values["album"] = album }
+        return values
+    }
     static func signature(parameters: [String: String], secret: String) -> String {
         let joined = parameters.sorted { $0.key < $1.key }.map { $0.key + $0.value }.joined()
         return Insecure.MD5.hash(data: Data((joined + secret).utf8)).map { String(format: "%02x", $0) }.joined()
@@ -149,11 +170,14 @@ final class LastFM: ObservableObject {
             case 9: throw ServiceError.session
             case 14: throw ServiceError.authorization
             case 15: throw ServiceError.expired
-            default: throw ServiceError.unavailable
+            case 8, 11, 16, 29: throw ServiceError.unavailable
+            default: throw ServiceError.rejected
             }
         }
-        guard let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code)
-        else { throw ServiceError.unavailable }
+        guard let code = (response as? HTTPURLResponse)?.statusCode else { throw ServiceError.unavailable }
+        if code == 429 || code >= 500 { throw ServiceError.unavailable }
+        if code == 401 || code == 403 { throw ServiceError.session }
+        if !(200..<300).contains(code) { throw ServiceError.rejected }
         return data
     }
 
@@ -164,7 +188,7 @@ final class LastFM: ObservableObject {
     ]
 
     private enum ServiceError: LocalizedError {
-        case credentials, authorization, expired, session, unavailable, keychain
+        case credentials, authorization, expired, session, unavailable, rejected, keychain
         var errorDescription: String? {
             switch self {
             case .credentials: return "Enter your Last.fm API key and shared secret."
@@ -172,6 +196,7 @@ final class LastFM: ObservableObject {
             case .expired: return "This authorization expired. Start a new connection."
             case .session: return "Your Last.fm session is no longer valid. Disconnect and connect again."
             case .unavailable: return "Last.fm could not complete the request."
+            case .rejected: return "Last.fm rejected the request. Check your account settings and API credentials."
             case .keychain: return "The iPhone Keychain could not update the Last.fm account."
             }
         }

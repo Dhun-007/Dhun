@@ -33,7 +33,7 @@ struct ContentView: View {
                         }
                         ToolbarItem(placement: .topBarTrailing) {
                             NavigationLink {
-                                DownloadView(library: library)
+                                DownloadView()
                             } label: {
                                 Label("Download audio", systemImage: "arrow.down.circle")
                             }
@@ -43,6 +43,7 @@ struct ContentView: View {
                             NavigationLink {
                                 Form {
                                     NavigationLink("Playback") { PlaybackOptionsView(player: player) }
+                                    NavigationLink("Replay") { ReplayView(replay: player.replay) }
                                     NavigationLink("Android backup") {
                                         AndroidBackupView(library: library, player: player)
                                     }
@@ -65,6 +66,13 @@ struct ContentView: View {
                                 .navigationTitle("Library settings")
                             } label: {
                                 Label("Library settings", systemImage: "gearshape")
+                            }
+                        }
+                        ToolbarItem(placement: .topBarLeading) {
+                            NavigationLink {
+                                CollectionsView(library: library, player: player)
+                            } label: {
+                                Label("Collections", systemImage: "music.note.list")
                             }
                         }
                     }
@@ -150,6 +158,20 @@ struct ContentView: View {
                     .contextMenu {
                         Button("Play next", systemImage: "text.insert") { player.enqueue(track, from: library, next: true) }
                         Button("Add to queue", systemImage: "text.append") { player.enqueue(track, from: library, next: false) }
+                        Button(library.isFavorite(track) ? "Unlike" : "Like", systemImage: library.isFavorite(track) ? "heart.slash" : "heart") {
+                            do { try library.toggleFavorite(track) }
+                            catch { importMessage = error.localizedDescription }
+                        }
+                        if !library.collections.playlists.isEmpty {
+                            Menu("Add to playlist", systemImage: "music.note.list") {
+                                ForEach(library.collections.playlists) { playlist in
+                                    Button(playlist.title) {
+                                        do { try library.addToPlaylist([track.id], id: playlist.id) }
+                                        catch { importMessage = error.localizedDescription }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -248,8 +270,20 @@ private struct NowPlayingView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 28))
                     .frame(maxWidth: .infinity)
                     .accessibilityHidden(true)
-                    TrackLabel(track: track)
-                        .font(.title)
+                    HStack {
+                        TrackLabel(track: track)
+                        Spacer()
+                        Button(library.isFavorite(track) ? "Unlike" : "Like",
+                               systemImage: library.isFavorite(track) ? "heart.fill" : "heart") {
+                            do { try library.toggleFavorite(track) }
+                            catch { player.errorMessage = error.localizedDescription }
+                        }
+                        .labelStyle(.iconOnly)
+                    }
+                    if let bestPart = player.replay.bestPart(for: track), bestPart < player.duration {
+                        Button("Best part on this device", systemImage: "sparkles") { player.seek(to: bestPart) }
+                            .font(.subheadline)
+                    }
                     Slider(value: Binding(
                         get: { min(scrubPosition ?? player.elapsed, max(1, player.duration)) },
                         set: { scrubPosition = $0 }
@@ -307,6 +341,12 @@ private struct NowPlayingView: View {
         }
         .navigationTitle("Now Playing")
         .navigationBarTitleDisplayMode(.inline)
+        .background {
+            LinearGradient(colors: [player.artworkColor.opacity(0.35), Color(uiColor: .systemBackground)],
+                           startPoint: .top, endPoint: .center)
+                .ignoresSafeArea()
+                .animation(.easeInOut(duration: 0.6), value: player.artworkColor)
+        }
         .onChange(of: player.current?.id) { _, _ in scrubPosition = nil }
     }
 

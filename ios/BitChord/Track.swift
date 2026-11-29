@@ -7,6 +7,9 @@ struct Track: Codable, Equatable, Identifiable, Sendable {
     let artist: String?
     let album: String?
     var titleFromMetadata: Bool? = nil
+    var trackNumber: Int? = nil
+    var discNumber: Int? = nil
+    var albumArtist: String? = nil
 
     var subtitle: String {
         [artist, album].compactMap { $0 }.joined(separator: " · ")

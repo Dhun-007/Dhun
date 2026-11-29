@@ -1,10 +1,10 @@
 import SwiftUI
 
 struct DownloadView: View {
-    @ObservedObject var library: MusicLibrary
+    @ObservedObject var downloads = AudioDownload.shared
+    @AppStorage("downloadsWiFiOnly") private var wifiOnly = false
     @State private var link = ""
     @State private var status: String?
-    @State private var download: Task<Void, Never>?
 
     var body: some View {
         Form {
@@ -14,41 +14,60 @@ struct DownloadView: View {
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .disabled(download != nil)
-                if download != nil {
-                    ProgressView("Downloading…")
-                    Button("Cancel", role: .cancel) { download?.cancel() }
-                } else {
-                    Button("Download to Library", systemImage: "arrow.down.circle", action: start)
-                        .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            } header: {
-                Text("Audio file")
+                Toggle("Wi-Fi only", isOn: $wifiOnly)
+                Button("Add to downloads", systemImage: "arrow.down.circle", action: enqueue)
+                    .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if let status { Text(status).foregroundStyle(.secondary) }
+                if let message = downloads.storageMessage { Text(message).foregroundStyle(.secondary) }
             } footer: {
-                Text("Use a direct link to audio you have permission to download. The file will be available offline in Library.")
+                Text("Add a direct link to audio you have permission to save. Completed downloads are added to Library.")
             }
-            if let status { Text(status).foregroundStyle(.secondary) }
+            if !downloads.jobs.isEmpty {
+                Section("Downloads") {
+                    ForEach(downloads.jobs.reversed()) { job in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(job.name).lineLimit(1)
+                            Text(job.message ?? stateText(job.state))
+                                .foregroundStyle(.secondary).font(.caption)
+                            if job.state == .transferring {
+                                if let progress = downloads.progress[job.id] { ProgressView(value: progress) }
+                                else { ProgressView() }
+                            }
+                            if job.state == .failed {
+                                Button("Retry") { downloads.retry(job) }.buttonStyle(.borderless)
+                            }
+                        }
+                        .swipeActions {
+                            if job.state != .staged {
+                                Button(job.state == .transferring ? "Cancel" : "Clear",
+                                       systemImage: "xmark.circle", role: .destructive) { downloads.remove(job) }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        .navigationTitle("Download audio")
+        .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.inline)
-        .onDisappear { download?.cancel() }
     }
 
-    private func start() {
-        let enteredLink = link
-        status = nil
-        download = Task {
-            defer { download = nil }
-            do {
-                let result = try await AudioDownload.fetch(enteredLink)
-                defer { try? FileManager.default.removeItem(at: result.file) }
-                try Task.checkCancellation()
-                try await library.importTrack(from: result.file, originalName: result.name)
-                status = "Saved to Library."
-                link = ""
-            } catch {
-                status = Task.isCancelled ? "Download cancelled." : error.localizedDescription
-            }
+    private func enqueue() {
+        do {
+            try downloads.enqueue(link, wifiOnly: wifiOnly)
+            link = ""
+            status = nil
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    private func stateText(_ state: QueuedDownload.State) -> String {
+        switch state {
+        case .queued: return "Queued"
+        case .transferring: return "Downloading"
+        case .staged: return "Saving to Library"
+        case .completed: return "Saved to Library"
+        case .failed: return "Could not download"
         }
     }
 }

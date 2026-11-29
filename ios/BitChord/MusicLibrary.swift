@@ -9,10 +9,13 @@ final class MusicLibrary: ObservableObject {
     @Published private(set) var androidHistory: [AndroidBackup.Month] = []
     @Published private(set) var androidPlaylists: [AndroidStoreImport.Playlist] = []
     @Published private(set) var androidMedia: [AndroidMediaEntry] = []
+    @Published private(set) var collections = DhunCollectionIndex()
 
     private let files = FileManager.default
+    private var unreadableCollections = false
     private var directory: URL?
     private var indexURL: URL? { directory?.appendingPathComponent("library.json") }
+    private var collectionURL: URL? { directory?.appendingPathComponent("collections.json") }
     private var androidHistoryURL: URL? { directory?.appendingPathComponent("android-history.json") }
     private var androidPlaylistsURL: URL? { directory?.appendingPathComponent("android-playlists.json") }
     private var androidMediaURL: URL? { directory?.appendingPathComponent("android-media.json") }
@@ -26,6 +29,13 @@ final class MusicLibrary: ObservableObject {
             self.directory = directory
             if let indexURL, files.fileExists(atPath: indexURL.path) {
                 tracks = try JSONDecoder().decode([Track].self, from: Data(contentsOf: indexURL))
+            }
+            if let collectionURL, files.fileExists(atPath: collectionURL.path) {
+                do {
+                    collections = try JSONDecoder().decode(DhunCollectionIndex.self, from: Data(contentsOf: collectionURL))
+                } catch {
+                    unreadableCollections = true
+                }
             }
             if let androidHistoryURL, let data = try? Data(contentsOf: androidHistoryURL),
                let history = try? JSONDecoder().decode([AndroidBackup.Month].self, from: data) {
@@ -46,6 +56,60 @@ final class MusicLibrary: ObservableObject {
 
     func file(for track: Track) -> URL? {
         directory?.appendingPathComponent(track.fileName)
+    }
+
+    func isFavorite(_ track: Track) -> Bool { collections.favorites.contains(track.id) }
+
+    func toggleFavorite(_ track: Track) throws {
+        var updated = collections
+        if !updated.favorites.insert(track.id).inserted { updated.favorites.remove(track.id) }
+        try saveCollections(updated)
+    }
+
+    func createPlaylist(named name: String) throws {
+        var updated = collections
+        updated.playlists.append(DhunPlaylist(id: UUID(), title: try playlistTitle(name)))
+        try saveCollections(updated)
+    }
+
+    func renamePlaylist(_ id: UUID, to name: String) throws {
+        guard let index = collections.playlists.firstIndex(where: { $0.id == id }) else { return }
+        var updated = collections
+        updated.playlists[index].title = try playlistTitle(name)
+        try saveCollections(updated)
+    }
+
+    func deletePlaylist(_ id: UUID) throws {
+        var updated = collections
+        updated.playlists.removeAll { $0.id == id }
+        try saveCollections(updated)
+    }
+
+    func setPlaylistTracks(_ ids: [UUID], for id: UUID) throws {
+        guard let index = collections.playlists.firstIndex(where: { $0.id == id }) else { return }
+        var updated = collections
+        let available = Set(tracks.map(\.id))
+        var seen: Set<UUID> = []
+        updated.playlists[index].tracks = ids.filter { available.contains($0) && seen.insert($0).inserted }
+        try saveCollections(updated)
+    }
+
+    func addToPlaylist(_ ids: [UUID], id: UUID) throws {
+        guard let playlist = collections.playlists.first(where: { $0.id == id }) else { return }
+        try setPlaylistTracks(playlist.tracks + ids, for: id)
+    }
+
+    private func saveCollections(_ updated: DhunCollectionIndex) throws {
+        guard let collectionURL, loadError == nil else { throw LibraryError.unavailable }
+        guard !unreadableCollections else { throw LibraryError.collectionUnavailable }
+        try JSONEncoder().encode(updated).write(to: collectionURL, options: .atomic)
+        collections = updated
+    }
+
+    private func playlistTitle(_ value: String) throws -> String {
+        let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw LibraryError.emptyPlaylistName }
+        return String(name.prefix(100))
     }
 
     func saveAndroidHistory(_ history: [AndroidBackup.Month]) throws {
@@ -69,14 +133,19 @@ final class MusicLibrary: ObservableObject {
         androidMedia = entries
     }
 
-    func importTrack(from source: URL, originalName: String? = nil) async throws {
+    func importTrack(from source: URL, originalName: String? = nil, existingID: UUID? = nil) async throws {
         guard let directory, loadError == nil else { throw LibraryError.unavailable }
-        let id = UUID()
+        let id = existingID ?? UUID()
+        if existingID != nil, let existing = tracks.first(where: { $0.id == id }),
+           let url = file(for: existing), files.fileExists(atPath: url.path) { return }
         let displayURL = originalName.map { URL(fileURLWithPath: $0) } ?? source
         let ext = displayURL.pathExtension.lowercased()
         let fileName = ext.isEmpty ? id.uuidString : "\(id.uuidString).\(ext)"
         let destination = directory.appendingPathComponent(fileName)
         do {
+            if existingID != nil, files.fileExists(atPath: destination.path) {
+                try files.removeItem(at: destination)
+            }
             try await Self.copySelectedFile(from: source, to: destination)
             let asset = AVURLAsset(url: destination)
             let audio = try await asset.loadTracks(withMediaType: .audio)
@@ -88,14 +157,48 @@ final class MusicLibrary: ObservableObject {
             let artist = await Self.text(.commonIdentifierArtist, from: metadata)
             let album = await Self.text(.commonIdentifierAlbumName, from: metadata)
             let fallback = displayURL.deletingPathExtension().lastPathComponent
+            let rawMetadata = (try? await asset.load(.metadata)) ?? []
+            let albumArtist = await Self.metadataText(rawMetadata, suffixes: ["/TPE2", "/aART"])
+            let trackNumber = await Self.ordinal(rawMetadata, suffixes: ["/TRCK", "/TRK", "/trkn"])
+            let discNumber = await Self.ordinal(rawMetadata, suffixes: ["/TPOS", "/TPA", "/disk"])
             let track = Track(id: id, fileName: fileName, title: title ?? fallback,
-                              artist: artist, album: album, titleFromMetadata: title != nil)
+                              artist: artist, album: album, titleFromMetadata: title != nil,
+                              trackNumber: trackNumber, discNumber: discNumber, albumArtist: albumArtist)
             try Task.checkCancellation()
-            try save(tracks + [track])
+            try save(tracks.filter { $0.id != id } + [track])
         } catch {
             try? files.removeItem(at: destination)
             throw error
         }
+    }
+
+    private static func ordinal(_ metadata: [AVMetadataItem], suffixes: [String]) async -> Int? {
+        for item in metadata {
+            guard let identifier = item.identifier?.rawValue,
+                  suffixes.contains(where: { identifier.hasSuffix($0) }) else { continue }
+            if let value = try? await item.load(.stringValue),
+               let first = value.split(separator: "/").first,
+               let number = Int(first.trimmingCharacters(in: .whitespaces)), number > 0 {
+                return number
+            }
+            if let value = try? await item.load(.dataValue), value.count == 6 || value.count == 8 {
+                let bytes = Array(value)
+                let number = (Int(bytes[2]) << 8) | Int(bytes[3])
+                if number > 0 { return number }
+            }
+        }
+        return nil
+    }
+
+    private static func metadataText(_ metadata: [AVMetadataItem], suffixes: [String]) async -> String? {
+        for item in metadata {
+            if let identifier = item.identifier?.rawValue, suffixes.contains(where: { identifier.hasSuffix($0) }),
+               let raw = try? await item.load(.stringValue) {
+                let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty { return value }
+            }
+        }
+        return nil
     }
 
     func remove(_ track: Track) throws {
@@ -139,14 +242,18 @@ final class MusicLibrary: ObservableObject {
         return value
     }
 
-    private enum LibraryError: LocalizedError {
+    enum LibraryError: LocalizedError, Equatable {
         case unavailable
         case unsupported
+        case emptyPlaylistName
+        case collectionUnavailable
 
         var errorDescription: String? {
             switch self {
             case .unavailable: return "The music library is unavailable."
             case .unsupported: return "This file is not playable audio."
+            case .emptyPlaylistName: return "Enter a playlist name."
+            case .collectionUnavailable: return "The saved collections could not be read."
             }
         }
     }
