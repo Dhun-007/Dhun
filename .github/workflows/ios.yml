@@ -48,3 +48,12 @@ jobs:
         with:
           name: BitChord-simulator
           path: ${{ runner.temp }}/BitChord-simulator.png
+  device:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile release for iPhone and iPad
+        run: >
+          xcodebuild -project ios/BitChord.xcodeproj -scheme BitChord
+          -configuration Release -sdk iphoneos -destination 'generic/platform=iOS'
+          -derivedDataPath "$RUNNER_TEMP/bit-chord-device" CODE_SIGNING_ALLOWED=NO build

@@ -43,6 +43,13 @@ struct YouTubeView: View {
                         .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if let linkError { Text(linkError).foregroundStyle(.secondary) }
                 }
+                Section {
+                    NavigationLink {
+                        YouTubeAccountView(stopLocalPlayer: pauseLocalPlayer)
+                    } label: {
+                        Label("Your YouTube playlists", systemImage: "person.crop.circle")
+                    }
+                }
                 if !videos.isEmpty {
                     Section("YouTube results") {
                         ForEach(videos) { video in
@@ -86,7 +93,7 @@ struct YouTubeView: View {
                             Text("BitChord copies the audio files you select into its private library. You can remove them in Library.")
                         }
                         Section("YouTube") {
-                            Text("BitChord stores your consent preference on this device. If YouTube search is available, BitChord sends the terms you submit to YouTube. Playing a video connects its embedded player to YouTube. The app has no account sign-in or analytics.")
+                            Text("BitChord stores your consent preference on this device. YouTube search sends the terms you submit to YouTube, and playback connects to YouTube's player. If you sign in with Google, BitChord reads your YouTube playlists and keeps that data in memory while the account screen is open. You can revoke access on the account screen or in your Google Account. BitChord has no analytics.")
                             Link("Google Privacy Policy", destination: URL(string: "https://policies.google.com/privacy")!)
                         }
                     }
@@ -152,7 +159,7 @@ struct YouTubeView: View {
     }
 }
 
-private struct YouTubePlayerView: View {
+struct YouTubePlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var playbackFailed = false
