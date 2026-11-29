@@ -21,6 +21,7 @@ final class LocalPlayer: ObservableObject {
 
     let listenBrainz = ListenBrainz()
     let lastFM = LastFM()
+    let discordPresence = DiscordPresence()
     private var listenStarted: Date?
     private var listenPosition: Double?
     private var listenedSeconds = 0.0
@@ -454,6 +455,7 @@ final class LocalPlayer: ObservableObject {
     }
 
     private func publishNowPlaying() {
+        discordPresence.update(track: current, elapsed: elapsed, duration: duration, rate: engine.rate)
         let center = MPNowPlayingInfoCenter.default()
         guard let current else {
             center.nowPlayingInfo = nil

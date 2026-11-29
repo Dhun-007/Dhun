@@ -2,4 +2,5 @@ YOUTUBE_API_KEY =
 GOOGLE_OAUTH_CLIENT_ID =
 GOOGLE_OAUTH_CALLBACK_SCHEME = bitchord-oauth-disabled
 SPOTIFY_CLIENT_ID =
+DISCORD_APPLICATION_ID = 0
 #include? "Config.local.xcconfig"

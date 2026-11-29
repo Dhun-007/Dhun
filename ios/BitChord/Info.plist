@@ -32,11 +32,19 @@
             <key>CFBundleURLSchemes</key>
             <array><string>bitchord-spotify</string></array>
         </dict>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>discord-$(DISCORD_APPLICATION_ID)</string></array>
+        </dict>
     </array>
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>LSApplicationQueriesSchemes</key>
+    <array><string>discord</string></array>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>
@@ -69,5 +77,7 @@
     <string>$(GOOGLE_OAUTH_CALLBACK_SCHEME)</string>
     <key>SpotifyClientID</key>
     <string>$(SPOTIFY_CLIENT_ID)</string>
+    <key>DiscordApplicationID</key>
+    <string>$(DISCORD_APPLICATION_ID)</string>
 </dict>
 </plist>

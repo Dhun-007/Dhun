@@ -56,6 +56,11 @@ struct YouTubeView: View {
                     } label: {
                         Label("Your YouTube playlists", systemImage: "person.crop.circle")
                     }
+                    NavigationLink {
+                        ListenTogetherView(stopLocalPlayer: pauseLocalPlayer)
+                    } label: {
+                        Label("Listen Together", systemImage: "person.2")
+                    }
                 }
                 if !videos.isEmpty {
                     Section("YouTube results") {

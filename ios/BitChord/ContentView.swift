@@ -57,6 +57,9 @@ struct ContentView: View {
                                     NavigationLink("Spotify") {
                                         SpotifyView(stopLocalPlayer: player.stop)
                                     }
+                                    NavigationLink("Discord") {
+                                        DiscordPresenceView(service: player.discordPresence, player: player)
+                                    }
                                 }
                                 .navigationTitle("Library settings")
                             } label: {
