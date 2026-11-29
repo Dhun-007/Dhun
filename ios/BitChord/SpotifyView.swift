@@ -70,7 +70,8 @@ struct SpotifyView: View {
                     }
                     callback = try await browser.authenticate(using: attempt.url,
                                                               callback: .https(host: host, path: api.callbackPath),
-                                                              preferredBrowserSession: .ephemeral)
+                                                              preferredBrowserSession: .ephemeral,
+                                                              additionalHeaderFields: [:])
                 } else {
                     callback = try await browser.authenticate(using: attempt.url, callbackURLScheme: api.callbackScheme,
                                                                preferredBrowserSession: .ephemeral)

@@ -74,6 +74,8 @@ struct RoomYouTubePlayer: UIViewRepresentable {
                 report(body["seconds"] as? Double, nil)
             case "error":
                 report(nil, "YouTube could not play this room video. Use Watch on YouTube if embedding is unavailable.")
+            case "blocked":
+                report(nil, "Tap Play in the YouTube player to start watching.")
             default: break
             }
         }
@@ -111,7 +113,8 @@ struct RoomYouTubePlayer: UIViewRepresentable {
               playerVars: { playsinline: 1, controls: 1, origin: window.location.origin },
               events: {
                 onReady: () => report({type:'ready'}),
-                onError: () => report({type:'error'})
+                onError: () => report({type:'error'}),
+                onAutoplayBlocked: () => report({type:'blocked'})
               }
             });
           }
