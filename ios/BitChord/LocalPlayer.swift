@@ -28,6 +28,8 @@ final class LocalPlayer: ObservableObject {
     @Published private(set) var sleepSecondsRemaining: Int?
     @Published private(set) var sleepAfterTrack = false
     @Published private(set) var sleepFadeEnabled: Bool
+    @Published private(set) var streamQuality: StreamQuality
+    @Published private(set) var cellularQuality: StreamQuality
     @Published var errorMessage: String?
     var beforePlayback: (() -> Void)?
 
@@ -80,9 +82,10 @@ final class LocalPlayer: ObservableObject {
         shuffleEnabled = UserDefaults.standard.bool(forKey: "shuffleEnabled")
         skipSilenceEnabled = UserDefaults.standard.bool(forKey: "skipSilenceEnabled")
         sleepFadeEnabled = UserDefaults.standard.object(forKey: "sleepFadeEnabled") as? Bool ?? true
+        streamQuality = StreamQuality(rawValue: UserDefaults.standard.integer(forKey: "directStreamQuality")) ?? .automatic
+        cellularQuality = (UserDefaults.standard.object(forKey: "directStreamCellularQuality") as? Int)
+            .flatMap(StreamQuality.init(rawValue:)) ?? .dataSaver
         observeEngine()
-        configureRemoteCommands()
-        updateRemoteCommands()
         retryScrobbles()
     }
 
@@ -131,6 +134,35 @@ final class LocalPlayer: ObservableObject {
         load(track)
     }
 
+    func startStream(_ url: URL, title: String) {
+        let track = Track(id: UUID(), fileName: "", title: title, artist: nil, album: nil)
+        sourceOrder = [track.id]
+        queue = [track]
+        urls = [track.id: url]
+        load(track)
+    }
+
+    var isStreaming: Bool {
+        guard let current else { return false }
+        return urls[current.id]?.isFileURL == false
+    }
+
+    func setStreamQuality(_ quality: StreamQuality, cellular: Bool) {
+        if cellular {
+            cellularQuality = quality
+            UserDefaults.standard.set(quality.rawValue, forKey: "directStreamCellularQuality")
+        } else {
+            streamQuality = quality
+            UserDefaults.standard.set(quality.rawValue, forKey: "directStreamQuality")
+        }
+        if isStreaming, let item = engine.currentItem { applyStreamQuality(to: item) }
+    }
+
+    private func applyStreamQuality(to item: AVPlayerItem) {
+        item.preferredPeakBitRate = Double(streamQuality.rawValue)
+        item.preferredPeakBitRateForExpensiveNetworks = Double(cellularQuality.rawValue)
+    }
+
     func select(_ track: Track) {
         guard queue.contains(track) else { return }
         load(track)
@@ -154,6 +186,8 @@ final class LocalPlayer: ObservableObject {
     }
 
     func stop() {
+        guard current != nil else { return }
+        let wasStreaming = isStreaming
         replay.flush()
         cancelSleepTimer()
         cancelCrossfade()
@@ -165,6 +199,11 @@ final class LocalPlayer: ObservableObject {
         preloaded = nil
         engine.actionAtItemEnd = .pause
         engine.removeAllItems()
+        if wasStreaming {
+            queue = []
+            urls = [:]
+            sourceOrder = []
+        }
         current = nil
         artwork = nil
         artworkColor = .pink
@@ -173,6 +212,8 @@ final class LocalPlayer: ObservableObject {
         elapsed = 0
         duration = 0
         isPlaying = false
+        for (command, target) in remoteTargets { command.removeTarget(target) }
+        remoteTargets.removeAll()
         updateRemoteCommands()
         publishNowPlaying()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -391,6 +432,8 @@ final class LocalPlayer: ObservableObject {
     private func play() {
         guard current != nil else { return }
         beforePlayback?()
+        if remoteTargets.isEmpty { configureRemoteCommands() }
+        updateRemoteCommands()
         if duration > 0, elapsed >= duration - 0.1 { seek(to: 0) }
         do {
             let session = AVAudioSession.sharedInstance()
@@ -407,7 +450,7 @@ final class LocalPlayer: ObservableObject {
     private func load(_ track: Track, promotedPlayer: AVQueuePlayer? = nil, promotionRate: Float? = nil,
                       adoptedItem: (url: URL, item: AVPlayerItem)? = nil) {
         guard let url = adoptedItem?.url ?? urls[track.id],
-              adoptedItem != nil || FileManager.default.fileExists(atPath: url.path) else {
+              adoptedItem != nil || (url.isFileURL ? FileManager.default.fileExists(atPath: url.path) : url.scheme == "https") else {
             errorMessage = "The file for \(track.title) is missing. Import it again from Files."
             return
         }
@@ -441,6 +484,7 @@ final class LocalPlayer: ObservableObject {
         skippingSilence = false
         if promotedPlayer == nil && adoptedItem == nil {
             item.audioTimePitchAlgorithm = .spectral
+            if !url.isFileURL { applyStreamQuality(to: item) }
             engine.pause()
             engine.removeAllItems()
             engine.insert(item, after: nil)
@@ -666,7 +710,8 @@ final class LocalPlayer: ObservableObject {
         beatTask?.cancel()
         mixPlan = nil
         guard automixEnabled, repeatMode != .one, !sleepAfterTrack, let track = current, let next = adjacent(offset: 1),
-              let outgoing = urls[track.id], let incoming = urls[next.id] else { return }
+              let outgoing = urls[track.id], outgoing.isFileURL,
+              let incoming = urls[next.id], incoming.isFileURL else { return }
         beatTask = Task { [weak self] in
             let analysis = Task.detached(priority: .utility) {
                 BeatAnalysis.analyze(outgoing: outgoing, incoming: incoming)
@@ -685,7 +730,7 @@ final class LocalPlayer: ObservableObject {
     private func prepareSilence() {
         silenceTask?.cancel()
         silentRanges = []
-        guard skipSilenceEnabled, let current, let url = urls[current.id] else { return }
+        guard skipSilenceEnabled, let current, let url = urls[current.id], url.isFileURL else { return }
         silenceTask = Task { [weak self] in
             let work = Task.detached(priority: .utility) { SilenceAnalysis.ranges(in: url) }
             let ranges = await withTaskCancellationHandler {
@@ -756,7 +801,7 @@ final class LocalPlayer: ObservableObject {
 
     private func measureListen() {
         guard engine.timeControlStatus == .playing,
-              let current, duration > 0 else {
+              let current, !isStreaming, duration > 0 else {
             listenPosition = nil
             return
         }
@@ -833,10 +878,11 @@ final class LocalPlayer: ObservableObject {
     }
 
     private func updateRemoteCommands() {
-        let advance = adjacent(offset: 1) != nil
-        let goBack = adjacent(offset: -1) != nil || elapsed > 3
+        let advance = current != nil && adjacent(offset: 1) != nil
+        let goBack = current != nil && (adjacent(offset: -1) != nil || elapsed > 3)
         if canAdvance != advance { canAdvance = advance }
         if canGoBack != goBack { canGoBack = goBack }
+        guard !remoteTargets.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.isEnabled = current != nil
         center.pauseCommand.isEnabled = current != nil

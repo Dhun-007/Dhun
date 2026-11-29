@@ -19,6 +19,9 @@ The [iOS GitHub Actions workflow](https://github.com/Dhun-007/Dhun/actions/workf
 
 ## Try the current features
 
+- **Home** and **Search** connect to Apple Music for full-track streaming, album and playlist tracks, artist pages and stations, charts, recent listening, and personalized recommendations. Tap **Connect Apple Music** to grant access. Playback requires an eligible Apple Music subscription. Authorize the exact bundle identifier in the Apple developer portal under **Identifiers → App Services → MusicKit**, select your signing team, and run on an iPhone. MusicKit generates its developer token automatically. [Apple’s MusicKit setup](https://developer.apple.com/help/account/services/musickit/)
+- **Home → Play an audio link** streams direct HTTPS audio or HLS that you have access to. **Library settings → Playback → Direct stream quality** sets separate bitrate preferences for all networks and metered networks. The setting applies when the server offers adaptive variants.
+- **Search** also shows official YouTube video results when a restricted API key is configured and you have accepted the YouTube terms in the app. Dhun displays the best thumbnail returned for the video. The **Home** tab links to the official YouTube Music and JioSaavn services.
 - Import audio from **Library → +**, or use **Library → Download audio** for direct HTTPS audio files you have permission to save. Downloads support background transfers, a Wi-Fi preference, and retry from the queue. Finished files stay in your library for offline playback.
 - In **Collections**, like tracks, edit playlists, and browse albums in disc and track order. The **Radio** tab can shuffle your library, liked tracks, or tracks by one artist, and links to online YouTube Music discovery.
 - In **Now Playing**, edit the upcoming queue, use repeat and shuffle, change speed, skip silence, set a sleep timer with an optional closing fade, and inspect local source audio statistics. Crossfade can range from 0 to 12 seconds. Automix uses beat estimates from both files to match closely related tempos and falls back to the crossfade setting when a beat grid is uncertain. With both transition effects off, the player preloads the next local track for continuous playback.
@@ -61,7 +64,7 @@ YouTube embeds run in the foreground. YouTube audio extraction, background playb
 
 ## Android feature differences
 
-- Dhun uses the official YouTube player for video. Native YouTube Music Radio, in-app personalized recommendations, YouTube Premium audio quality controls, and YouTube’s analytics-based Best Part are unavailable through that player.
+- Dhun uses the official YouTube player for video. Native YouTube Music Radio, YouTube Music’s personalized feed, YouTube Premium audio quality controls, and YouTube’s analytics-based Best Part are unavailable through that player. Dhun’s in-app charts, recommendations and streaming catalog are provided by Apple Music. The JioSaavn link opens the provider’s service.
 - Replay can combine exported Dhun history through Files. Automatic Google Drive synchronization with BitChord Android remains unimplemented.
 - Android Auto, Android USB exclusive and bit-perfect output, Android playback plug-ins, and the Android equalizer are outside this iOS implementation.
 

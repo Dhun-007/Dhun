@@ -12,6 +12,30 @@ enum RepeatMode: String, CaseIterable {
     }
 }
 
+enum StreamQuality: Int, CaseIterable {
+    case automatic = 0
+    case dataSaver = 96_000
+    case standard = 160_000
+    case high = 320_000
+
+    var label: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .dataSaver: "Data saver (96 kbps)"
+        case .standard: "Standard (160 kbps)"
+        case .high: "High (320 kbps)"
+        }
+    }
+
+    static func audioURL(_ input: String) -> URL? {
+        guard let components = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+              components.scheme?.lowercased() == "https", let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil,
+              let url = components.url else { return nil }
+        return url
+    }
+}
+
 enum PlaybackRules {
     static func adjacentIndex(from current: Int, offset: Int, count: Int, wraps: Bool) -> Int? {
         guard count > 1, (0..<count).contains(current), offset == 1 || offset == -1 else { return nil }

@@ -25,7 +25,7 @@ struct ContentView: View {
     var body: some View {
         TabView {
             NavigationStack {
-                CatalogView(catalog: catalog, stopLocal: player.stop)
+                CatalogView(catalog: catalog, stopLocal: player.stop, localPlayer: player)
                     .safeAreaInset(edge: .bottom, spacing: 0) { activeMiniPlayer }
             }
             .tabItem { Label("Home", systemImage: "house") }
@@ -317,12 +317,14 @@ private struct NowPlayingView: View {
                     HStack {
                         TrackLabel(track: track)
                         Spacer()
-                        Button(library.isFavorite(track) ? "Unlike" : "Like",
-                               systemImage: library.isFavorite(track) ? "heart.fill" : "heart") {
-                            do { try library.toggleFavorite(track) }
-                            catch { player.errorMessage = error.localizedDescription }
+                        if !player.isStreaming {
+                            Button(library.isFavorite(track) ? "Unlike" : "Like",
+                                   systemImage: library.isFavorite(track) ? "heart.fill" : "heart") {
+                                do { try library.toggleFavorite(track) }
+                                catch { player.errorMessage = error.localizedDescription }
+                            }
+                            .labelStyle(.iconOnly)
                         }
-                        .labelStyle(.iconOnly)
                     }
                     if let bestPart = player.replay.bestPart(for: track), bestPart < player.duration {
                         Button("Best part on this device", systemImage: "sparkles") { player.seek(to: bestPart) }
@@ -361,10 +363,12 @@ private struct NowPlayingView: View {
                     .buttonStyle(.plain)
                     .font(.title)
                     .frame(maxWidth: .infinity)
-                    NavigationLink {
-                        LyricsView(player: player, library: library)
-                    } label: {
-                        Label("Lyrics", systemImage: "quote.bubble")
+                    if !player.isStreaming {
+                        NavigationLink {
+                            LyricsView(player: player, library: library)
+                        } label: {
+                            Label("Lyrics", systemImage: "quote.bubble")
+                        }
                     }
                     NavigationLink {
                         PlaybackOptionsView(player: player)

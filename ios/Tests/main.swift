@@ -90,6 +90,11 @@ require(PlaybackRules.adjacentIndex(from: 0, offset: 1, count: 1, wraps: true) =
 require(PlaybackRules.fadeGain(remaining: 15, fadeEnabled: true) == 0.5,
         "Sleep timer did not reduce gain over 30 seconds")
 require(PlaybackRules.speed(.nan) == 1 && PlaybackRules.speed(8) == 2, "Playback speed bounds failed")
+require(StreamQuality.audioURL(" https://example.org/music.m3u8 ")?.path == "/music.m3u8",
+        "Valid streaming link did not parse")
+require(StreamQuality.audioURL("http://example.org/file.mp3") == nil &&
+        StreamQuality.audioURL("https://user:password@example.org/file.mp3") == nil,
+        "Streaming accepted an unsupported or credential-bearing URL")
 require(PlaybackRules.nextSilence(after: 1.1, in: [1..<2, 5..<6]) == 2, "Silence lookup failed")
 require(PlaybackRules.nextSilence(after: 2, in: [1..<2, 5..<6]) == nil, "Silence lookup skipped audible music")
 

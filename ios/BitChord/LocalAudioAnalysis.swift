@@ -51,7 +51,7 @@ struct AudioDetails: Equatable {
         let track = (try? await asset.loadTracks(withMediaType: .audio))?.first
         let bitrate: Float?
         if let track { bitrate = try? await track.load(.estimatedDataRate) } else { bitrate = nil }
-        let file = try? AVAudioFile(forReading: url)
+        let file = url.isFileURL ? try? AVAudioFile(forReading: url) : nil
         let source = file?.fileFormat.streamDescription.pointee
         let description: CMFormatDescription?
         if let track { description = (try? await track.load(.formatDescriptions))?.first } else { description = nil }

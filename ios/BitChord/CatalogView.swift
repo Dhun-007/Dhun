@@ -31,10 +31,14 @@ struct CatalogView: View {
     @State private var isConnecting = false
     @State private var hasLoaded = false
     @State private var isLoading = false
+    @State private var showDirectStream = false
     @State private var status: String?
     @State private var charts: MusicCatalogChartsResponse?
     @State private var recommendations: [MusicPersonalRecommendation] = []
     @State private var recent: [Song] = []
+    @AppStorage("homeShowRecent") private var showRecent = true
+    @AppStorage("homeShowRecommendations") private var showRecommendations = true
+    let localPlayer: LocalPlayer
 
     var body: some View {
         ScrollView {
@@ -65,11 +69,13 @@ struct CatalogView: View {
                                 .disabled(isLoading)
                         }.padding(.horizontal)
                     }
-                    shelf("Recently played", items: recent, artwork: \.artwork, title: \.title, subtitle: \.artistName) { song, card in
-                        Button { catalog.play(recent, startingAt: song, stopLocal: stopLocal) } label: { card }
-                            .buttonStyle(.plain)
+                    if showRecent {
+                        shelf("Recently played", items: recent, artwork: \.artwork, title: \.title, subtitle: \.artistName) { song, card in
+                            Button { catalog.play(recent, startingAt: song, stopLocal: stopLocal) } label: { card }
+                                .buttonStyle(.plain)
+                        }
                     }
-                    ForEach(recommendations) { recommendation in
+                    ForEach(showRecommendations ? recommendations : []) { recommendation in
                         let title = recommendation.title ?? "Made for you"
                         albumShelf(title, albums: Array(recommendation.albums))
                         playlistShelf(recommendation.albums.isEmpty ? title : "Recommended playlists",
@@ -100,6 +106,7 @@ struct CatalogView: View {
                     Text("Music services").font(.title3.bold())
                     providerLink("YouTube Music", image: "play.rectangle", address: "https://music.youtube.com/")
                     providerLink("JioSaavn", image: "music.note.list", address: "https://www.jiosaavn.com/")
+                    Button("Play an audio link", systemImage: "link") { showDirectStream = true }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal)
@@ -107,6 +114,15 @@ struct CatalogView: View {
             .padding(.vertical, 16)
         }
         .navigationTitle("Home")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("Home settings", systemImage: "ellipsis.circle") {
+                    Toggle("Show recently played", isOn: $showRecent)
+                    Toggle("Show recommendations", isOn: $showRecommendations)
+                }
+            }
+        }
+        .sheet(isPresented: $showDirectStream) { DirectStreamView(player: localPlayer) }
         .refreshable { await load(force: true) }
         .task(id: authorization) { await load() }
         .onChange(of: scenePhase) { _, phase in
@@ -184,8 +200,8 @@ struct CatalogView: View {
 
     @ViewBuilder
     private func shelf<Item: Identifiable, Card: View>(
-        _ name: String, items: [Item], artwork: (Item) -> Artwork?, title: (Item) -> String,
-        subtitle: (Item) -> String, @ViewBuilder content: (Item, CatalogCard) -> Card
+        _ name: String, items: [Item], artwork: @escaping (Item) -> Artwork?, title: @escaping (Item) -> String,
+        subtitle: @escaping (Item) -> String, @ViewBuilder content: @escaping (Item, CatalogCard) -> Card
     ) -> some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
@@ -211,6 +227,47 @@ struct CatalogView: View {
                 Image(systemName: "arrow.up.right").font(.footnote)
             }
         }
+    }
+}
+
+private struct DirectStreamView: View {
+    let player: LocalPlayer
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+    @State private var title = ""
+    @State private var status: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Direct HTTPS audio link", text: $address)
+                        .keyboardType(.URL)
+                        .textContentType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("Title (optional)", text: $title)
+                    Button("Play audio", systemImage: "play.fill", action: play)
+                        .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if let status { Text(status).foregroundStyle(.secondary) }
+                } footer: {
+                    Text("Use a direct audio or HLS link from a provider you have access to.")
+                }
+            }
+            .navigationTitle("Play an audio link")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Cancel") { dismiss() } }
+        }
+    }
+
+    private func play() {
+        guard let url = StreamQuality.audioURL(address) else {
+            status = "Enter a valid HTTPS audio URL."
+            return
+        }
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        player.startStream(url, title: name.isEmpty ? url.host ?? "Audio stream" : name)
+        dismiss()
     }
 }
 

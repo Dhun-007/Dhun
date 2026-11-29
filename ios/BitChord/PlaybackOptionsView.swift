@@ -46,6 +46,21 @@ struct PlaybackOptionsView: View {
                 }
             }
 
+            Section {
+                Picker("All networks", selection: Binding(get: { player.streamQuality },
+                                                         set: { player.setStreamQuality($0, cellular: false) })) {
+                    ForEach(StreamQuality.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Cellular and metered", selection: Binding(get: { player.cellularQuality },
+                                                                 set: { player.setStreamQuality($0, cellular: true) })) {
+                    ForEach(StreamQuality.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+            } header: {
+                Text("Direct stream quality")
+            } footer: {
+                Text("These limits apply to adaptive streams. The metered limit can lower the all-network limit.")
+            }
+
             if player.current != nil {
                 Section("Stats for nerds") {
                     if let details = player.audioDetails {
