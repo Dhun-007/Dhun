@@ -25,6 +25,12 @@ require(lyrics.activeLine(at: 4.3) == 2, "Repeated timestamp was lost")
 require(lyrics.activeLine(at: 6.25) == 3, "Instrumental break did not clear the active lyric")
 require(SongLyrics(text: "[ar:metadata]") == nil, "A metadata-only file became lyrics")
 require(SongLyrics(text: "Unstamped words")?.isTimed == false, "Plain text acquired timing")
+let clipPlan = LyricClipPlan(lyrics: lyrics, selected: [0, 1], duration: 8)!
+require(clipPlan.start == 1.25 && clipPlan.length == 3.5, "Lyric video did not use the matching audio range")
+require(clipPlan.caption(at: 0) == "First word" && clipPlan.caption(at: 1.5) == "Repeated",
+        "Lyric video captions did not follow lyric timestamps")
+require(LyricClipPlan(lyrics: lyrics, selected: [1], duration: 2) == nil,
+        "Lyric video accepted a timestamp beyond the end of the recording")
 
 var pulse = Array(repeating: 0.0, count: 20 * 200)
 for index in stride(from: 23, to: pulse.count, by: 100) {
@@ -136,3 +142,14 @@ try MainActor.assumeIsolated {
     } catch ListeningReplay.BackupError.invalid {}
     print("Replay backup, duplicate detection, and persistence tests passed.")
 }
+
+let clipTrack = Track(id: UUID(), fileName: waveURL.lastPathComponent, title: "Test song", artist: "Artist", album: nil)
+let clipURL = try await LyricClip.create(for: clipTrack, source: waveURL, plan: clipPlan)
+defer { try? FileManager.default.removeItem(at: clipURL) }
+let exportedClip = AVURLAsset(url: clipURL)
+let clipAudio = try await exportedClip.loadTracks(withMediaType: .audio)
+let clipVideo = try await exportedClip.loadTracks(withMediaType: .video)
+let clipDuration = try await exportedClip.load(.duration).seconds
+require(clipAudio.count == 1 && clipVideo.count == 1 && (2.5...2.9).contains(clipDuration),
+        "Lyric clip export did not contain timed captions and the matching audio")
+print("Synchronized lyric video export passed.")

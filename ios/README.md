@@ -22,7 +22,7 @@ The [iOS GitHub Actions workflow](https://github.com/Dhun-007/Dhun/actions/workf
 - Import audio from **Library → +**, or use **Library → Download audio** for direct HTTPS audio files you have permission to save. Downloads support background transfers, a Wi-Fi preference, and retry from the queue. Finished files stay in your library for offline playback.
 - In **Collections**, like tracks, edit playlists, and browse albums in disc and track order. The **Radio** tab can shuffle your library, liked tracks, or tracks by one artist, and links to online YouTube Music discovery.
 - In **Now Playing**, edit the upcoming queue, use repeat and shuffle, change speed, skip silence, set a sleep timer with an optional closing fade, and inspect local source audio statistics. Crossfade can range from 0 to 12 seconds. Automix uses beat estimates from both files to match closely related tempos and falls back to the crossfade setting when a beat grid is uncertain. With both transition effects off, the player preloads the next local track for continuous playback.
-- In **Now Playing → Lyrics**, import an `.lrc` file or request a match from LRCLIB. Embedded lyrics and enhanced LRC word timing are displayed when available. Saved lyrics remain available offline, and you can select a few lines to share as text.
+- In **Now Playing → Lyrics**, import an `.lrc` file or request a match from LRCLIB. Embedded lyrics and enhanced LRC word timing are displayed when available. Saved lyrics remain available offline. Select a few lines to share as text or make a short captioned video with the matching local audio.
 - **Library → Library settings → Replay** shows your yearly listening totals and rankings and plays a swipeable Replay Story. Export each device’s Replay file to Files, then import it on devices where you want to combine the reports. A newer export from the same installation updates its contribution. Best Part uses listening activity on the current device.
 - In **Library → Library settings**, import a BitChord for Android JSON export to view its listening archive and apply the exported crossfade setting. The Android export contains settings and listening data. Move the actual audio files separately through Files.
 - **Android store files** also accepts the Android app's original `bitchord_local_playlists.xml`, `bitchord_settings.xml`, local playlist JSON arrays, and `listening/YYYY-MM.json` files. Playlist links open through YouTube. A standalone Android MediaStore SQLite database with a `files` table can populate the searchable media archive. Copy or export a checkpointed database file that contains the data you want. MediaStore supplies metadata, and audio still comes through **Import audio**.
@@ -62,7 +62,7 @@ YouTube embeds run in the foreground. YouTube audio extraction, background playb
 ## Android feature differences
 
 - Dhun uses the official YouTube player for video. Native YouTube Music Radio, in-app personalized recommendations, YouTube Premium audio quality controls, and YouTube’s analytics-based Best Part are unavailable through that player.
-- Replay can combine exported Dhun history through Files. Automatic Google Drive synchronization with BitChord Android and sharing timed lyrics as video remain unimplemented.
+- Replay can combine exported Dhun history through Files. Automatic Google Drive synchronization with BitChord Android remains unimplemented.
 - Android Auto, Android USB exclusive and bit-perfect output, Android playback plug-ins, and the Android equalizer are outside this iOS implementation.
 
 ## Source

@@ -9,6 +9,9 @@ struct LyricsView: View {
     @State private var status: String?
     @State private var selectedLines: Set<Int> = []
     @State private var selecting = false
+    @State private var clipTask: Task<Void, Never>?
+    @State private var clip: URL?
+    @State private var isCreatingClip = false
 
     var body: some View {
         VStack {
@@ -60,14 +63,25 @@ struct LyricsView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if selecting {
-                HStack {
-                    Button("Cancel") {
-                        selecting = false
-                        selectedLines.removeAll()
+                VStack(spacing: 12) {
+                    HStack {
+                        Button("Cancel") {
+                            selecting = false
+                            selectedLines.removeAll()
+                        }
+                        Spacer()
+                        ShareLink("Share text", item: sharedLyrics)
+                            .disabled(selectedLines.isEmpty)
                     }
-                    Spacer()
-                    ShareLink("Share lyrics", item: sharedLyrics)
-                        .disabled(selectedLines.isEmpty)
+                    if let clip {
+                        ShareLink(item: clip) { Label("Share video", systemImage: "square.and.arrow.up") }
+                            .buttonStyle(.borderedProminent)
+                    } else if isCreatingClip {
+                        ProgressView("Creating video…")
+                    } else if player.lyrics?.isTimed == true {
+                        Button("Create video", systemImage: "video", action: createClip)
+                            .disabled(selectedLines.isEmpty)
+                    }
                 }
                 .padding()
                 .background(.regularMaterial)
@@ -86,10 +100,48 @@ struct LyricsView: View {
                 status = error.localizedDescription
             }
         }
-        .onChange(of: player.current?.id) { _, _ in status = nil }
+        .onChange(of: player.current?.id) { _, _ in
+            status = nil
+            selecting = false
+            selectedLines.removeAll()
+            resetClip()
+        }
         .onChange(of: player.lyrics) { _, _ in
             selecting = false
             selectedLines.removeAll()
+            resetClip()
+        }
+        .onChange(of: selectedLines) { _, _ in resetClip() }
+        .onDisappear { resetClip() }
+    }
+
+    private func resetClip() {
+        clipTask?.cancel()
+        clipTask = nil
+        isCreatingClip = false
+        clip = nil
+    }
+
+    private func createClip() {
+        guard let track = player.current, let url = library.file(for: track), let lyrics = player.lyrics,
+              let plan = LyricClipPlan(lyrics: lyrics, selected: selectedLines, duration: player.duration) else {
+            status = "Select timed lyrics within a 25-second section of your local track."
+            return
+        }
+        status = nil
+        isCreatingClip = true
+        clipTask = Task {
+            do {
+                let output = try await LyricClip.create(for: track, source: url, plan: plan)
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: output)
+                    return
+                }
+                clip = output
+            } catch {
+                if !Task.isCancelled { status = error.localizedDescription }
+            }
+            if !Task.isCancelled { isCreatingClip = false }
         }
     }
 
