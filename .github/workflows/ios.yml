@@ -19,4 +19,32 @@ jobs:
         run: >
           xcodebuild -project ios/BitChord.xcodeproj -scheme BitChord
           -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
-          CODE_SIGNING_ALLOWED=NO build
+          -derivedDataPath "$RUNNER_TEMP/bit-chord-build" CODE_SIGNING_ALLOWED=NO build
+      - name: Install and launch on an iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          for runtime, devices in reversed(list(json.load(sys.stdin)["devices"].items())):
+              if ".iOS-" in runtime:
+                  for device in devices:
+                      if device["name"].startswith("iPhone"):
+                          print(device["udid"])
+                          sys.exit()
+          sys.exit("No iPhone simulator runtime is available")
+          ')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          app="$RUNNER_TEMP/bit-chord-build/Build/Products/Debug-iphonesimulator/BitChord.app"
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" com.music.bitchord.ios
+          sleep 3
+          xcrun simctl spawn "$device" launchctl list > "$RUNNER_TEMP/bit-chord-processes.txt"
+          grep -F 'UIKitApplication:com.music.bitchord.ios' "$RUNNER_TEMP/bit-chord-processes.txt"
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/BitChord-simulator.png"
+      - name: Upload simulator screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: BitChord-simulator
+          path: ${{ runner.temp }}/BitChord-simulator.png

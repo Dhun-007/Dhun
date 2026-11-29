@@ -18,10 +18,12 @@ struct Track: Codable, Equatable, Identifiable {
 final class MusicLibrary: ObservableObject {
     @Published private(set) var tracks: [Track] = []
     @Published private(set) var loadError: String?
+    @Published private(set) var androidHistory: [AndroidBackup.Month] = []
 
     private let files = FileManager.default
     private var directory: URL?
     private var indexURL: URL? { directory?.appendingPathComponent("library.json") }
+    private var androidHistoryURL: URL? { directory?.appendingPathComponent("android-history.json") }
 
     init() {
         do {
@@ -33,6 +35,10 @@ final class MusicLibrary: ObservableObject {
             if let indexURL, files.fileExists(atPath: indexURL.path) {
                 tracks = try JSONDecoder().decode([Track].self, from: Data(contentsOf: indexURL))
             }
+            if let androidHistoryURL, let data = try? Data(contentsOf: androidHistoryURL),
+               let history = try? JSONDecoder().decode([AndroidBackup.Month].self, from: data) {
+                androidHistory = history
+            }
         } catch {
             loadError = "The music library could not be opened. " + error.localizedDescription
         }
@@ -42,10 +48,18 @@ final class MusicLibrary: ObservableObject {
         directory?.appendingPathComponent(track.fileName)
     }
 
-    func importTrack(from source: URL) async throws {
+    func saveAndroidHistory(_ history: [AndroidBackup.Month]) throws {
+        guard let androidHistoryURL, loadError == nil else { throw LibraryError.unavailable }
+        let ordered = history.sorted { $0.month > $1.month }
+        try JSONEncoder().encode(ordered).write(to: androidHistoryURL, options: .atomic)
+        androidHistory = ordered
+    }
+
+    func importTrack(from source: URL, originalName: String? = nil) async throws {
         guard let directory, loadError == nil else { throw LibraryError.unavailable }
         let id = UUID()
-        let ext = source.pathExtension.lowercased()
+        let displayURL = originalName.map { URL(fileURLWithPath: $0) } ?? source
+        let ext = displayURL.pathExtension.lowercased()
         let fileName = ext.isEmpty ? id.uuidString : "\(id.uuidString).\(ext)"
         let destination = directory.appendingPathComponent(fileName)
         do {
@@ -59,9 +73,10 @@ final class MusicLibrary: ObservableObject {
             let title = await Self.text(.commonIdentifierTitle, from: metadata)
             let artist = await Self.text(.commonIdentifierArtist, from: metadata)
             let album = await Self.text(.commonIdentifierAlbumName, from: metadata)
-            let fallback = source.deletingPathExtension().lastPathComponent
+            let fallback = displayURL.deletingPathExtension().lastPathComponent
             let track = Track(id: id, fileName: fileName, title: title ?? fallback,
                               artist: artist, album: album)
+            try Task.checkCancellation()
             try save(tracks + [track])
         } catch {
             try? files.removeItem(at: destination)

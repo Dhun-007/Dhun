@@ -31,6 +31,21 @@ struct ContentView: View {
                             Button("Import audio", systemImage: "plus") { showImporter = true }
                                 .disabled(isImporting || library.loadError != nil)
                         }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            NavigationLink {
+                                DownloadView(library: library)
+                            } label: {
+                                Label("Download audio", systemImage: "arrow.down.circle")
+                            }
+                            .disabled(library.loadError != nil)
+                        }
+                        ToolbarItem(placement: .topBarLeading) {
+                            NavigationLink {
+                                AndroidBackupView(library: library, player: player)
+                            } label: {
+                                Label("Android backup", systemImage: "iphone.and.arrow.right.outward")
+                            }
+                        }
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if let track = player.current { miniPlayer(track) }
