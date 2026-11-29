@@ -1,0 +1,288 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @ObservedObject var library: MusicLibrary
+    @ObservedObject var player: LocalPlayer
+    @State private var showImporter = false
+    @State private var showPlayer = false
+    @State private var isImporting = false
+    @State private var libraryQuery = ""
+    @State private var importMessage: String?
+
+    private var visibleTracks: [Track] {
+        guard !libraryQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return library.tracks
+        }
+        return library.tracks.filter {
+            $0.title.localizedStandardContains(libraryQuery) ||
+            $0.subtitle.localizedStandardContains(libraryQuery)
+        }
+    }
+
+    var body: some View {
+        TabView {
+            NavigationStack {
+                libraryView
+                    .navigationTitle("Library")
+                    .searchable(text: $libraryQuery, prompt: "Tracks, artists, albums")
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Import audio", systemImage: "plus") { showImporter = true }
+                                .disabled(isImporting || library.loadError != nil)
+                        }
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if let track = player.current { miniPlayer(track) }
+                    }
+            }
+            .tabItem { Label("Library", systemImage: "music.note.list") }
+
+            NavigationStack {
+                YouTubeView(pauseLocalPlayer: player.stop)
+            }
+            .tabItem { Label("YouTube", systemImage: "play.rectangle") }
+        }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio],
+                      allowsMultipleSelection: true, onCompletion: importFiles)
+        .sheet(isPresented: $showPlayer) {
+            NavigationStack {
+                NowPlayingView(player: player, library: library)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { showPlayer = false }
+                        }
+                    }
+            }
+        }
+        .alert("BitChord", isPresented: Binding(
+            get: { importMessage != nil || player.errorMessage != nil },
+            set: { if !$0 { importMessage = nil; player.errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(importMessage ?? player.errorMessage ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private var libraryView: some View {
+        if let error = library.loadError {
+            ContentUnavailableView("Library unavailable", systemImage: "exclamationmark.triangle",
+                                   description: Text(error))
+        } else if isImporting && library.tracks.isEmpty {
+            ProgressView("Importing audio…")
+        } else if library.tracks.isEmpty {
+            ContentUnavailableView {
+                Label("No tracks yet", systemImage: "music.note")
+            } description: {
+                Text("Import music from Files to listen offline.")
+            } actions: {
+                Button("Import audio") { showImporter = true }
+                    .buttonStyle(.borderedProminent)
+            }
+        } else if visibleTracks.isEmpty {
+            ContentUnavailableView.search(text: libraryQuery)
+        } else {
+            List {
+                if isImporting { ProgressView("Importing audio…") }
+                ForEach(visibleTracks) { track in
+                    Button {
+                        player.start(track, in: library)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: player.current?.id == track.id ? "waveform" : "music.note")
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 32, height: 32)
+                                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                                .accessibilityHidden(true)
+                            TrackLabel(track: track)
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                    .swipeActions {
+                        Button("Remove", systemImage: "trash", role: .destructive) {
+                            do {
+                                try library.remove(track)
+                                player.remove(track)
+                            } catch {
+                                if !library.tracks.contains(track) { player.remove(track) }
+                                importMessage = error.localizedDescription
+                            }
+                        }
+                    }
+                }
+            }
+            .listStyle(.plain)
+        }
+    }
+
+    private func miniPlayer(_ track: Track) -> some View {
+        HStack(spacing: 16) {
+            Button { showPlayer = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "music.note")
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    TrackLabel(track: track)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+                .foregroundStyle(.primary)
+            }
+            Button(player.isPlaying ? "Pause" : "Play",
+                   systemImage: player.isPlaying ? "pause.fill" : "play.fill") {
+                player.toggle()
+            }
+            .labelStyle(.iconOnly)
+            .font(.title3)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.regularMaterial)
+    }
+
+    private func importFiles(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard !urls.isEmpty else { return }
+            isImporting = true
+            Task {
+                defer { isImporting = false }
+                var failures: [String] = []
+                for url in urls {
+                    do {
+                        try await library.importTrack(from: url)
+                    } catch {
+                        failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                    }
+                }
+                if !failures.isEmpty { importMessage = failures.joined(separator: "\n") }
+            }
+        case .failure(let error):
+            importMessage = error.localizedDescription
+        }
+    }
+}
+
+private struct TrackLabel: View {
+    let track: Track
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(track.title).font(.headline).lineLimit(1)
+            if !track.subtitle.isEmpty {
+                Text(track.subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
+private struct NowPlayingView: View {
+    @ObservedObject var player: LocalPlayer
+    @ObservedObject var library: MusicLibrary
+    @State private var scrubPosition: Double?
+    @State private var showQueue = false
+
+    var body: some View {
+        ScrollView {
+            if let track = player.current {
+                VStack(alignment: .leading, spacing: 22) {
+                    Group {
+                        if let artwork = player.artwork {
+                            Image(uiImage: artwork).resizable().scaledToFill()
+                        } else {
+                            LinearGradient(colors: [.pink.opacity(0.65), .purple.opacity(0.28)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                                .overlay {
+                                    Image(systemName: "music.note")
+                                        .font(.system(size: 76, weight: .light))
+                                }
+                        }
+                    }
+                    .frame(width: 230, height: 230)
+                    .clipShape(RoundedRectangle(cornerRadius: 28))
+                    .frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)
+                    TrackLabel(track: track)
+                        .font(.title)
+                    Slider(value: Binding(
+                        get: { min(scrubPosition ?? player.elapsed, max(1, player.duration)) },
+                        set: { scrubPosition = $0 }
+                    ), in: 0...max(1, player.duration)) { editing in
+                        if !editing, let position = scrubPosition {
+                            player.seek(to: position)
+                            scrubPosition = nil
+                        }
+                    }
+                    .accessibilityLabel("Playback position")
+                    .disabled(player.duration <= 0)
+                    HStack {
+                        Text(time(scrubPosition ?? player.elapsed))
+                        Spacer()
+                        Text(time(player.duration))
+                    }
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    HStack(spacing: 40) {
+                        Button("Previous track", systemImage: "backward.fill") { player.previous() }
+                            .disabled(!player.canGoBack)
+                        Button(player.isPlaying ? "Pause" : "Play",
+                               systemImage: player.isPlaying ? "pause.circle.fill" : "play.circle.fill") {
+                            player.toggle()
+                        }
+                        .font(.system(size: 56))
+                        Button("Next track", systemImage: "forward.fill") { player.next() }
+                            .disabled(!player.canAdvance)
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .font(.title)
+                    .frame(maxWidth: .infinity)
+                    NavigationLink {
+                        LyricsView(player: player, library: library)
+                    } label: {
+                        Label("Lyrics", systemImage: "quote.bubble")
+                    }
+                    Stepper(value: Binding(
+                        get: { player.crossfadeSeconds },
+                        set: { player.setCrossfade($0) }
+                    ), in: 0...12) {
+                        Text(player.crossfadeSeconds == 0
+                             ? "Crossfade off" : "Crossfade: \(player.crossfadeSeconds) seconds")
+                    }
+                    DisclosureGroup("Queue", isExpanded: $showQueue) {
+                        ForEach(player.queue) { entry in
+                            Button { player.select(entry) } label: {
+                                HStack {
+                                    TrackLabel(track: entry)
+                                    Spacer()
+                                    if entry.id == track.id {
+                                        Image(systemName: "waveform").accessibilityLabel("Current track")
+                                    }
+                                }
+                                .padding(.vertical, 5)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(24)
+            } else {
+                ContentUnavailableView("Nothing playing", systemImage: "music.note")
+            }
+        }
+        .navigationTitle("Now Playing")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: player.current?.id) { _, _ in scrubPosition = nil }
+    }
+
+    private func time(_ seconds: Double) -> String {
+        let whole = Int(seconds)
+        return String(format: "%d:%02d", whole / 60, whole % 60)
+    }
+}

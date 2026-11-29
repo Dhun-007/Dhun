@@ -1,0 +1,117 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct LyricsView: View {
+    @ObservedObject var player: LocalPlayer
+    @ObservedObject var library: MusicLibrary
+    @State private var showImporter = false
+    @State private var isLookingUp = false
+    @State private var status: String?
+
+    var body: some View {
+        VStack {
+            if let lyrics = player.lyrics {
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 24) {
+                            let active = lyrics.activeLine(at: player.elapsed)
+                            ForEach(lyrics.lines) { line in
+                                lyric(line, active: active)
+                                    .id(line.id)
+                            }
+                        }
+                        .padding(24)
+                    }
+                    .onChange(of: lyrics.activeLine(at: player.elapsed), initial: true) { _, line in
+                        if let line {
+                            withAnimation(.easeInOut(duration: 0.25)) { scroll.scrollTo(line, anchor: .center) }
+                        }
+                    }
+                }
+            } else {
+                ContentUnavailableView("No lyrics", systemImage: "quote.bubble",
+                                       description: Text("Import an LRC file or find lyrics for the current track."))
+            }
+            if let status {
+                Text(status).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+            }
+            if isLookingUp { ProgressView("Finding lyrics…").padding(.bottom) }
+        }
+        .navigationTitle("Lyrics")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("Lyrics options", systemImage: "ellipsis.circle") {
+                    Button("Import lyrics file", systemImage: "square.and.arrow.down") { showImporter = true }
+                        .disabled(player.current == nil)
+                    Button("Find on LRCLIB", systemImage: "magnifyingglass", action: lookup)
+                        .disabled(isLookingUp || player.current?.artist == nil)
+                }
+            }
+        }
+        .fileImporter(isPresented: $showImporter,
+                      allowedContentTypes: [UTType(filenameExtension: "lrc") ?? .data, .plainText]) { result in
+            do {
+                guard let track = player.current else { return }
+                let url = try result.get()
+                let hasAccess = url.startAccessingSecurityScopedResource()
+                defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
+                let source = try SongLyrics.readLocalLyrics(at: url)
+                try save(source, for: track)
+            } catch {
+                status = error.localizedDescription
+            }
+        }
+        .onChange(of: player.current?.id) { _, _ in status = nil }
+    }
+
+    private func lyric(_ line: SongLyrics.Line, active: Int?) -> some View {
+        let highlighted = active == line.id
+        var rendered = AttributedString()
+        for word in line.words {
+            var piece = AttributedString(word.text)
+            if highlighted, let start = word.start, start <= player.elapsed {
+                piece.foregroundColor = .pink
+            }
+            rendered.append(piece)
+        }
+
+        return Button {
+            if let start = line.start { player.seek(to: start) }
+        } label: {
+            Text(rendered)
+                .font(.title2.weight(highlighted ? .bold : .semibold))
+                .foregroundStyle(highlighted || line.start == nil ? .primary : .secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .disabled(line.start == nil)
+    }
+
+    private func lookup() {
+        guard let track = player.current else { return }
+        let duration = player.duration
+        isLookingUp = true
+        status = nil
+        Task {
+            defer { isLookingUp = false }
+            do {
+                let source = try await SongLyrics.lookup(for: track, duration: duration)
+                guard player.current?.id == track.id else { return }
+                try save(source, for: track)
+                status = "Lyrics from LRCLIB"
+            } catch {
+                if player.current?.id == track.id { status = error.localizedDescription }
+            }
+        }
+    }
+
+    private func save(_ source: String, for track: Track) throws {
+        guard let url = library.file(for: track),
+              let lyrics = SongLyrics(text: source) else { throw LyricsError.noLyrics }
+        try source.write(to: SongLyrics.sidecar(for: url), atomically: true, encoding: .utf8)
+        player.attachLyrics(lyrics, to: track)
+        status = nil
+    }
+}
