@@ -1,0 +1,171 @@
+import Foundation
+
+struct BitChordSource: Sendable {
+    struct Manifest: Decodable {
+        let name: String?
+        let resources: [String]?
+        let bitchordAuth: Flag?
+        let checkValidLossless: Flag?
+        let settings: [Setting]?
+
+        struct Setting: Decodable {
+            let key: String
+            let `default`: Flag?
+        }
+    }
+
+    struct Flag: Decodable {
+        let value: String
+
+        init(from decoder: Decoder) throws {
+            let item = try decoder.singleValueContainer()
+            if let string = try? item.decode(String.self) { value = string }
+            else if let bool = try? item.decode(Bool.self) { value = bool ? "true" : "false" }
+            else if let number = try? item.decode(Double.self) { value = String(number) }
+            else { value = "" }
+        }
+
+        var enabled: Bool {
+            switch value.lowercased() {
+            case "", "false", "0", "0.0", "no", "off": false
+            default: true
+            }
+        }
+    }
+
+    struct Song: Decodable, Identifiable, Sendable {
+        let id: String
+        let title: String
+        let artist: String?
+        let album: String?
+        let artworkURL: String?
+        let albumArtworkURL: String?
+        let streamURL: String?
+
+        var artwork: URL? {
+            [artworkURL, albumArtworkURL].compactMap { $0 }.compactMap(StreamQuality.audioURL).first
+        }
+
+        var subtitle: String {
+            [artist, album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+    }
+
+    private struct SearchResponse: Decodable { let tracks: [Song]? }
+
+    private struct Stream: Decodable {
+        let url: String?
+        let manifest: String?
+        let mediaType: String?
+        let format: String?
+        let container: String?
+        let mimeType: String?
+        let encrypted: Flag?
+    }
+
+    let baseURL: URL
+    private let transport: URLSession?
+
+    init?(_ address: String, transport: URLSession? = nil) {
+        guard let input = StreamQuality.audioURL(address),
+              var components = URLComponents(url: input, resolvingAgainstBaseURL: false),
+              components.fragment == nil, components.query == nil else { return nil }
+        if components.path.hasSuffix("/manifest.json") {
+            components.path.removeLast("/manifest.json".count)
+        }
+        guard let url = components.url else { return nil }
+        baseURL = url
+        self.transport = transport
+    }
+
+    func connect() async throws -> Manifest {
+        let manifest: Manifest = try await fetch(endpoint("manifest.json"))
+        guard manifest.bitchordAuth?.enabled != true else { throw SourceError.authentication }
+        guard manifest.checkValidLossless?.enabled != true else { throw SourceError.outputRequired }
+        if let resources = manifest.resources, !resources.isEmpty,
+           !resources.contains(where: { $0.lowercased() == "search" }) {
+            throw SourceError.searchUnavailable
+        }
+        return manifest
+    }
+
+    func search(_ term: String, manifest: Manifest) async throws -> [Song] {
+        let response: SearchResponse = try await fetch(endpoint("search", query: term, manifest: manifest))
+        var seen: Set<String> = []
+        return (response.tracks ?? []).filter {
+            !$0.id.isEmpty && !$0.title.isEmpty && seen.insert($0.id).inserted
+        }
+    }
+
+    func stream(_ song: Song, manifest: Manifest) async throws -> URL {
+        if let value = song.streamURL, let direct = StreamQuality.audioURL(value) {
+            guard direct.pathExtension.lowercased() != "mpd" else { throw SourceError.unsupported }
+            return direct
+        }
+        guard song.id != ".", song.id != "..",
+              var components = URLComponents(url: baseURL.appendingPathComponent("stream"), resolvingAgainstBaseURL: false),
+              let escaped = song.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~:")))
+        else { throw SourceError.unsupported }
+        components.percentEncodedPath += "/" + escaped
+        components.queryItems = queryItems(for: manifest)
+        guard let url = components.url else { throw SourceError.unsupported }
+        let stream: Stream = try await fetch(url)
+        let formats = [stream.manifest, stream.mediaType, stream.format, stream.container, stream.mimeType]
+            .compactMap { $0?.lowercased() }
+        guard stream.encrypted?.enabled != true,
+              !formats.contains(where: { $0 == "dash" || $0.contains("dash+xml") }),
+              let raw = stream.url, let playable = StreamQuality.audioURL(raw),
+              playable.pathExtension.lowercased() != "mpd" else { throw SourceError.unsupported }
+        return playable
+    }
+
+    private func endpoint(_ path: String, query: String? = nil, manifest: Manifest? = nil) -> URL {
+        let url = baseURL.appendingPathComponent(path)
+        guard let query, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        components.queryItems = [URLQueryItem(name: "q", value: query)] + (manifest.flatMap(queryItems(for:)) ?? [])
+        return components.url ?? url
+    }
+
+    private func queryItems(for manifest: Manifest) -> [URLQueryItem]? {
+        let defaults = (manifest.settings ?? []).compactMap { setting -> URLQueryItem? in
+            guard !setting.key.isEmpty, setting.key != "q", let value = setting.default?.value else { return nil }
+            return URLQueryItem(name: setting.key, value: value)
+        }
+        return defaults.isEmpty ? nil : defaults
+    }
+
+    private func fetch<T: Decodable>(_ url: URL) async throws -> T {
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let session = transport ?? URLSession(configuration: .ephemeral)
+        defer { if transport == nil { session.finishTasksAndInvalidate() } }
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, http.url?.scheme?.lowercased() == "https" else {
+            throw SourceError.unavailable
+        }
+        if http.statusCode == 401 || http.statusCode == 403 { throw SourceError.authentication }
+        guard (200..<300).contains(http.statusCode), response.expectedContentLength <= 2_000_000 else {
+            throw SourceError.unavailable
+        }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < 2_000_000 else { throw SourceError.unavailable }
+            data.append(byte)
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    enum SourceError: LocalizedError {
+        case unavailable, authentication, outputRequired, searchUnavailable, unsupported
+
+        var errorDescription: String? {
+            switch self {
+            case .unavailable: "The add-on couldn’t complete this request."
+            case .authentication: "This add-on requires authorization that Dhun doesn’t have."
+            case .outputRequired: "This add-on requires a verified lossless output route."
+            case .searchUnavailable: "This add-on doesn’t offer catalog search."
+            case .unsupported: "This track has no compatible HTTPS audio or HLS stream."
+            }
+        }
+    }
+}

@@ -57,6 +57,7 @@ final class LocalPlayer: ObservableObject {
     private var mixPlan: (next: UUID, pair: BeatAnalysis.Pair)?
     private var rateRecovery: (initial: Float, start: Double)?
     private var urls: [UUID: URL] = [:]
+    private var streamArtwork: URL?
     private var timer: Any?
     private var playbackObserver: NSKeyValueObservation?
     private var currentItemObserver: NSKeyValueObservation?
@@ -125,6 +126,7 @@ final class LocalPlayer: ObservableObject {
     }
 
     func start(_ track: Track, in library: MusicLibrary, context: [Track]? = nil) {
+        streamArtwork = nil
         let source = context ?? library.tracks
         sourceOrder = source.map(\.id)
         queue = shuffleEnabled ? [track] + source.filter { $0.id != track.id }.shuffled() : source
@@ -134,8 +136,9 @@ final class LocalPlayer: ObservableObject {
         load(track)
     }
 
-    func startStream(_ url: URL, title: String) {
-        let track = Track(id: UUID(), fileName: "", title: title, artist: nil, album: nil)
+    func startStream(_ url: URL, title: String, artist: String? = nil, album: String? = nil, artwork: URL? = nil) {
+        let track = Track(id: UUID(), fileName: "", title: title, artist: artist, album: album)
+        streamArtwork = artwork
         sourceOrder = [track.id]
         queue = [track]
         urls = [track.id: url]
@@ -203,6 +206,7 @@ final class LocalPlayer: ObservableObject {
             queue = []
             urls = [:]
             sourceOrder = []
+            streamArtwork = nil
         }
         current = nil
         artwork = nil
@@ -548,8 +552,12 @@ final class LocalPlayer: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.audioDetails = details
         }
+        let suppliedArtwork = url.isFileURL ? nil : streamArtwork
         artworkTask = Task { [weak self] in
-            guard let image = await Self.loadArtwork(for: item.asset),
+            let cover = if let suppliedArtwork { await Self.loadRemoteArtwork(suppliedArtwork) } else { nil as UIImage? }
+            var image = cover
+            if image == nil { image = await Self.loadArtwork(for: item.asset) }
+            guard let image,
                   !Task.isCancelled, let self else { return }
             self.artwork = image
             self.artworkColor = Self.color(from: image)
@@ -852,8 +860,30 @@ final class LocalPlayer: ObservableObject {
         guard let metadata = try? await asset.load(.commonMetadata),
               let item = AVMetadataItem.metadataItems(from: metadata,
                                                       filteredByIdentifier: .commonIdentifierArtwork).first,
-              let data = try? await item.load(.dataValue),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let data = try? await item.load(.dataValue) else { return nil }
+        return image(from: data)
+    }
+
+    private static func loadRemoteArtwork(_ url: URL) async -> UIImage? {
+        let request = URLRequest(url: url, timeoutInterval: 12)
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (bytes, response) = try? await session.bytes(for: request),
+              response.url?.scheme?.lowercased() == "https",
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              response.expectedContentLength <= 5_000_000 else { return nil }
+        do {
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < 5_000_000 else { return nil }
+                data.append(byte)
+            }
+            return image(from: data)
+        } catch { return nil }
+    }
+
+    private static func image(from data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways as String: true,
                   kCGImageSourceCreateThumbnailWithTransform as String: true,

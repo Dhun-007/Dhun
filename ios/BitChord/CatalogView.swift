@@ -32,6 +32,7 @@ struct CatalogView: View {
     @State private var hasLoaded = false
     @State private var isLoading = false
     @State private var showDirectStream = false
+    @State private var showBitChordSource = false
     @State private var status: String?
     @State private var charts: MusicCatalogChartsResponse?
     @State private var recommendations: [MusicPersonalRecommendation] = []
@@ -104,8 +105,7 @@ struct CatalogView: View {
                 }
                 VStack(alignment: .leading, spacing: 18) {
                     Text("Music services").font(.title3.bold())
-                    providerLink("YouTube Music", image: "play.rectangle", address: "https://music.youtube.com/")
-                    providerLink("JioSaavn", image: "music.note.list", address: "https://www.jiosaavn.com/")
+                    Button("BitChord Source", systemImage: "music.note.list") { showBitChordSource = true }
                     Button("Play an audio link", systemImage: "link") { showDirectStream = true }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -123,6 +123,7 @@ struct CatalogView: View {
             }
         }
         .sheet(isPresented: $showDirectStream) { DirectStreamView(player: localPlayer) }
+        .sheet(isPresented: $showBitChordSource) { BitChordSourceView(player: localPlayer) }
         .refreshable { await load(force: true) }
         .task(id: authorization) { await load() }
         .onChange(of: scenePhase) { _, phase in
@@ -219,15 +220,6 @@ struct CatalogView: View {
         }
     }
 
-    private func providerLink(_ title: String, image: String, address: String) -> some View {
-        Link(destination: URL(string: address)!) {
-            HStack {
-                Label(title, systemImage: image)
-                Spacer()
-                Image(systemName: "arrow.up.right").font(.footnote)
-            }
-        }
-    }
 }
 
 private struct DirectStreamView: View {

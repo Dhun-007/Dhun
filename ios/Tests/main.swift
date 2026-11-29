@@ -158,3 +158,49 @@ let clipDuration = try await exportedClip.load(.duration).seconds
 require(clipAudio.count == 1 && clipVideo.count == 1 && (2.5...2.9).contains(clipDuration),
         "Lyric clip export did not contain timed captions and the matching audio")
 print("Synchronized lyric video export passed.")
+
+final class AddOnFixture: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "addon.example" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let query = components.queryItems ?? []
+        let body: String
+        switch components.percentEncodedPath {
+        case "/music/manifest.json":
+            body = #"{"name":"Test catalog","resources":["search","stream"],"settings":[{"key":"quality","default":"high"}]}"#
+        case "/music/search" where query.contains(URLQueryItem(name: "q", value: "music & more"))
+            && query.contains(URLQueryItem(name: "quality", value: "high")):
+            body = #"{"tracks":[{"id":"track:1","title":"Test track","artist":"Test artist","albumArtworkURL":"https://covers.example/test.jpg"}]}"#
+        case "/music/stream/track:1" where query.contains(URLQueryItem(name: "quality", value: "high")):
+            body = #"{"url":"https://media.example/track.m3u8","manifest":"hls","encrypted":false}"#
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.resourceUnavailable))
+            return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+let fixtureConfig = URLSessionConfiguration.ephemeral
+fixtureConfig.protocolClasses = [AddOnFixture.self]
+let fixtureSession = URLSession(configuration: fixtureConfig)
+defer { fixtureSession.invalidateAndCancel() }
+let source = BitChordSource("https://addon.example/music/manifest.json", transport: fixtureSession)!
+let sourceManifest = try await source.connect()
+let sourceSongs = try await source.search("music & more", manifest: sourceManifest)
+require(sourceSongs.count == 1 && sourceSongs.first?.artwork?.host == "covers.example",
+        "BitChord add-on search did not expose the provider's artwork")
+let sourceStream = try await source.stream(sourceSongs[0], manifest: sourceManifest)
+require(sourceStream.absoluteString == "https://media.example/track.m3u8",
+        "BitChord add-on failed to resolve the requested stream")
+print("BitChord add-on manifest, search, artwork and stream protocol tests passed.")
