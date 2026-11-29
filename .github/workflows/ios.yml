@@ -18,7 +18,7 @@ jobs:
       - name: Verify Now Playing lifecycle
         run: |
           xcodebuild -version
-          scripts/check-now-playing.sh
+          bash scripts/check-now-playing.sh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

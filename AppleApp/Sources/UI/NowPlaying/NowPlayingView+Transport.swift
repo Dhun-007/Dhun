@@ -60,6 +60,7 @@ extension NowPlayingView {
     }
 
     private var remainingLabel: String {
+        if showTotalDuration { return Self.timestamp(controller.duration) }
         guard controller.duration > 0 else { return "-0:00" }
         return "-\(Self.timestamp(max(0, controller.duration - controller.position)))"
     }

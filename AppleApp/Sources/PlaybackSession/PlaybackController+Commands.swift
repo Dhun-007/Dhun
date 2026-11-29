@@ -24,6 +24,7 @@ extension PlaybackController {
         let deadline = ContinuousClock.now.advanced(by: .seconds(max(0, seconds)))
         sleepDeadline = deadline; sleepSecondsRemaining = Int(seconds.rounded(.up))
         let engine = self.engine
+        let fade = UserDefaults.standard.object(forKey: "sleep_timer_fade_out") as? Bool ?? true
         sleepTask = Task.detached(priority: .userInitiated) { [weak self, engine] in
             var displayedSeconds = -1
             while !Task.isCancelled {
@@ -42,10 +43,13 @@ extension PlaybackController {
                     }
                     return
                 }
-                try? engine.setSleepGain(gain: Float(min(1, remaining / 6)))
-                await MainActor.run { [weak self] in
-                    guard let self, self.sleepDeadline == deadline else { return }
-                    self.dolbyRenderer?.volume = self.targetOutputGain * Float(min(1, remaining / 6))
+                if fade {
+                    let gain = Float(min(1, remaining / 30))
+                    try? engine.setSleepGain(gain: gain)
+                    await MainActor.run { [weak self] in
+                        guard let self, self.sleepDeadline == deadline else { return }
+                        self.dolbyRenderer?.volume = self.targetOutputGain * gain
+                    }
                 }
                 let whole = Int(remaining.rounded(.up))
                 if whole != displayedSeconds {

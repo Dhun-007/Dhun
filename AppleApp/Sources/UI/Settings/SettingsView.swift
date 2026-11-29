@@ -18,6 +18,8 @@ struct SettingsView: View {
 
     @State var crossfade = Int(PlatformSettings.shared.getInt(key: "crossfade_seconds", default: 0))
     @AppStorage("dolby_atmos") var dolbyAtmos = true
+    @AppStorage("show_total_duration") var showTotalDuration = false
+    @AppStorage("sleep_timer_fade_out") var sleepTimerFadeOut = true
     #if os(iOS)
     @AppStorage("phone_playback_card_at_top") var playbackCardAtTop = true
     #endif

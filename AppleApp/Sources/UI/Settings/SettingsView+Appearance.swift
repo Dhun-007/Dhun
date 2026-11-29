@@ -32,6 +32,14 @@ extension SettingsView {
                 isOn: $reduceAnimation
             )
         }
+        rows.row("Show Total Duration", "remaining time", "scrubber", "position") {
+            SettingsToggleLine(
+                glyph: .theme,
+                title: "Show Total Duration",
+                subtitle: "Shows the full track length beside the playback slider",
+                isOn: $showTotalDuration
+            )
+        }
         #if os(iOS)
         rows.row("Playback Card at Top", "mini player", "top bar", "now playing") {
             SettingsToggleLine(

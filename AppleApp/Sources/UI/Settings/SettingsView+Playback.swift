@@ -114,6 +114,14 @@ extension SettingsView {
                 isOn: $skipSilence
             )
         }
+        rows.row("Sleep Timer Fade", "sleep", "fade out", "timer") {
+            SettingsToggleLine(
+                glyph: .skipSilence,
+                title: "Sleep Timer Fade",
+                subtitle: "Fades the last 30 seconds of a timed sleep session. Applies when you start a timer.",
+                isOn: $sleepTimerFadeOut
+            )
+        }
         rows.row("Playback Speed", "speed", "tempo", "rate", "pitch", "slow", "fast") {
             SettingsSliderRow(
                 glyph: .speed,
